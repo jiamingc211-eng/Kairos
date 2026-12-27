@@ -354,6 +354,21 @@ export const App: React.FC = () => {
     setData((prev) => (prev ? { ...prev, literature: [created, ...prev.literature] } : prev));
   };
 
+  const handleAddManyLiterature = (
+    items: Array<Omit<LiteratureItem, 'id' | 'addedAt' | 'updatedAt'>>
+  ) => {
+    const now = new Date().toISOString();
+    const createdList: LiteratureItem[] = items.map((item, idx) => ({
+      ...item,
+      id: `lit-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      addedAt: now,
+      updatedAt: now,
+    }));
+    setData((prev) =>
+      prev ? { ...prev, literature: [...createdList, ...prev.literature] } : prev
+    );
+  };
+
   const handleUpdateLiterature = (id: string, patch: Partial<LiteratureItem>) => {
     const now = new Date().toISOString();
     setData((prev) =>
@@ -643,6 +658,11 @@ export const App: React.FC = () => {
   }
 
   const isDark = data.settings.theme === 'deep-forest';
+  const effectiveAiLinks = data.settings.aiLinks || DEFAULT_AI_LINKS;
+  const defaultAiId = data.settings.defaultAiLinkId || 'deepseek';
+  const defaultAiObj =
+    effectiveAiLinks.find((l) => l.id === defaultAiId) || effectiveAiLinks[0];
+  const defaultAiName = defaultAiObj?.name || 'DeepSeek';
   const showUpdateBanner =
     !updateBannerDismissed &&
     (updateState.stage === 'available' ||
@@ -949,12 +969,15 @@ export const App: React.FC = () => {
               project={activeProject}
               requestedTab={requestedTab}
               onClearRequestedTab={() => setRequestedTab(null)}
+              defaultAiId={defaultAiId}
+              defaultAiName={defaultAiName}
               literature={activeProjectLiterature}
               experiments={activeProjectExperiments}
               notes={activeProjectNotes}
               onBack={() => setActiveProjectId(null)}
               onUpdateProject={(patch) => handleUpdateProject(activeProject.id, patch)}
               onAddLiterature={handleAddLiterature}
+              onAddManyLiterature={handleAddManyLiterature}
               onUpdateLiterature={handleUpdateLiterature}
               onDeleteLiterature={handleDeleteLiterature}
               onAddExperiment={handleAddExperiment}

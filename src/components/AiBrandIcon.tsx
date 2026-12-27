@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import deepseekSvg from '../assets/ai-icons/deepseek-color.svg';
-import doubaoSvg from '../assets/ai-icons/doubao-color.svg';
+import doubaoPng from '../assets/ai-icons/doubao.png';
 import geminiSvg from '../assets/ai-icons/gemini-color.svg';
 import openaiSvg from '../assets/ai-icons/openai.svg';
 import kimiSvg from '../assets/ai-icons/kimi-color.svg';
@@ -47,13 +47,13 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
     );
   }
 
-  // 2. Official Doubao (豆包) Logo
+  // 2. Official Doubao (豆包) Girl Avatar Logo from www.doubao.com
   if (key.includes('doubao') || key.includes('豆包')) {
     return (
       <div
-        className={`flex shrink-0 items-center justify-center rounded-xl border border-[#E2E8F8] bg-white p-1.5 shadow-sm ${className}`}
+        className={`flex shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#DCEBFF] bg-[#D6ECFF] shadow-sm ${className}`}
       >
-        <img src={doubaoSvg} alt="豆包" className="h-full w-full object-contain" />
+        <img src={doubaoPng} alt="豆包" className="h-full w-full object-cover" />
       </div>
     );
   }

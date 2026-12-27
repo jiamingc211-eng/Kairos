@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
+  BatchRecognizedPaper,
+  GeneratedPaperSummary,
+} from './paperIntelligence';
+import type {
   AppData,
   AutoUpdateEvent,
   FeedPaperItem,
@@ -35,10 +39,48 @@ export interface LuminaAPI {
   pickAndCopyPdf: (copyToLibrary: boolean) => Promise<{ canceled: boolean; filePath?: string }>;
   getDroppedFilePath: (file: File) => string;
   importPdfByPath: (sourcePath: string, copyToLibrary: boolean) => Promise<{ ok: boolean; filePath?: string }>;
+  batchPickAndRecognizePapers: (params: {
+    copyToLibrary: boolean;
+    defaultAiId?: string;
+    defaultAiName?: string;
+  }) => Promise<{ canceled: boolean; papers: BatchRecognizedPaper[] }>;
+  batchRecognizeDroppedPaths: (params: {
+    filePaths: string[];
+    copyToLibrary: boolean;
+    defaultAiId?: string;
+    defaultAiName?: string;
+  }) => Promise<{ papers: BatchRecognizedPaper[] }>;
+  generatePaperSummary: (params: {
+    title: string;
+    journal?: string;
+    year?: string;
+    abstract?: string;
+    defaultAiId?: string;
+    defaultAiName?: string;
+  }) => Promise<GeneratedPaperSummary>;
+  smartFetchDailyPapers: (params: {
+    projectName: string;
+    projectField: string;
+    projectSubtitle?: string;
+    projectGoals?: string;
+    userCustomIntent?: string;
+    manualKeywords?: string[];
+    sources: Array<'OpenAlex' | 'Crossref' | 'arXiv'>;
+    daysWindow: 7 | 30 | 90;
+  }) => Promise<{
+    items: FeedPaperItem[];
+    generatedKeywords: string[];
+    synthesizedIntent: string;
+    errors: string[];
+  }>;
+  onImportProgress: (
+    callback: (payload: { current: number; total: number; label: string }) => void
+  ) => () => void;
   saveTextExport: (params: { defaultName: string; content: string; ext: 'csv' | 'md' | 'bib' }) => Promise<{ canceled: boolean; filePath?: string }>;
   pickWallpaper: () => Promise<{ canceled: boolean; filePath?: string; dataUrl?: string }>;
   readWallpaper: (filePath: string) => Promise<{ ok: boolean; dataUrl?: string }>;
   openLocalFile: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
+  readPdfBytes: (filePath: string) => Promise<{ ok: boolean; data?: Uint8Array; error?: string }>;
   openExternal: (url: string) => Promise<void>;
   fetchWeather: (city: string) => Promise<WeatherSnapshot>;
   fetchDailyPapers: (params: {
@@ -93,10 +135,27 @@ const api: LuminaAPI = {
   },
   importPdfByPath: (sourcePath, copyToLibrary) =>
     ipcRenderer.invoke('file:import-pdf-path', sourcePath, copyToLibrary),
+  batchPickAndRecognizePapers: (params) =>
+    ipcRenderer.invoke('file:batch-pick-recognize', params),
+  batchRecognizeDroppedPaths: (params) =>
+    ipcRenderer.invoke('file:batch-drop-recognize', params),
+  generatePaperSummary: (params) =>
+    ipcRenderer.invoke('service:generate-paper-summary', params),
+  smartFetchDailyPapers: (params) =>
+    ipcRenderer.invoke('service:smart-daily-papers', params),
+  onImportProgress: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { current: number; total: number; label: string }
+    ) => callback(payload);
+    ipcRenderer.on('import:progress', listener);
+    return () => ipcRenderer.removeListener('import:progress', listener);
+  },
   saveTextExport: (params) => ipcRenderer.invoke('file:save-text-export', params),
   pickWallpaper: () => ipcRenderer.invoke('file:pick-wallpaper'),
   readWallpaper: (filePath) => ipcRenderer.invoke('file:read-wallpaper', filePath),
   openLocalFile: (filePath) => ipcRenderer.invoke('file:open-local', filePath),
+  readPdfBytes: (filePath) => ipcRenderer.invoke('file:read-pdf-bytes', filePath),
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
   fetchWeather: (city) => ipcRenderer.invoke('service:weather', city),
   fetchDailyPapers: (params) => ipcRenderer.invoke('service:daily-papers', params),

@@ -128,10 +128,28 @@ function renderWeatherIcon(code?: number, className = 'w-9 h-9') {
   return <CloudSun className={`${className} text-brand`} />;
 }
 
-function calcDaysLeft(targetDate: string): number {
+const WEEKDAY_LABELS: Array<{ value: number; short: string; full: string }> = [
+  { value: 1, short: '一', full: '每周一' },
+  { value: 2, short: '二', full: '每周二' },
+  { value: 3, short: '三', full: '每周三' },
+  { value: 4, short: '四', full: '每周四' },
+  { value: 5, short: '五', full: '每周五' },
+  { value: 6, short: '六', full: '每周六' },
+  { value: 0, short: '日', full: '每周日' },
+];
+
+function getWeekdayFullLabel(weekday?: number): string {
+  return WEEKDAY_LABELS.find((w) => w.value === weekday)?.full || '每周四';
+}
+
+function calcMilestoneDaysLeft(ms: CountdownMilestone): number {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const target = new Date(`${targetDate}T00:00:00`);
+  if (ms.mode === 'weekly' && typeof ms.weekday === 'number') {
+    return (ms.weekday - today.getDay() + 7) % 7;
+  }
+  if (!ms.targetDate) return 0;
+  const target = new Date(`${ms.targetDate}T00:00:00`);
   return Math.round((target.getTime() - today.getTime()) / 86400000);
 }
 
@@ -281,16 +299,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setTodoInput('');
   };
 
-  // Milestones countdown state
+  // Milestones countdown state (supports both fixed date & weekly recurring weekday!)
   const milestones = useMemo(
     () =>
-      [...(data.milestones || [])].sort((a, b) =>
-        (a.targetDate || '').localeCompare(b.targetDate || '')
+      [...(data.milestones || [])].sort(
+        (a, b) => calcMilestoneDaysLeft(a) - calcMilestoneDaysLeft(b)
       ),
     [data.milestones]
   );
   const [showAddMilestone, setShowAddMilestone] = useState(false);
+  const [msMode, setMsMode] = useState<'date' | 'weekly'>('weekly');
   const [msTitle, setMsTitle] = useState('');
+  const [msWeekday, setMsWeekday] = useState<number>(4); // Default 每周四
   const [msDate, setMsDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 14);
@@ -299,11 +319,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleAddMilestone = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!msTitle.trim() || !msDate) return;
-    onUpdateMilestones([
-      ...(data.milestones || []),
-      { id: `ms-${Date.now()}`, title: msTitle.trim(), targetDate: msDate },
-    ]);
+    if (!msTitle.trim()) return;
+    if (msMode === 'date' && !msDate) return;
+    const item: CountdownMilestone =
+      msMode === 'weekly'
+        ? { id: `ms-${Date.now()}`, title: msTitle.trim(), mode: 'weekly', weekday: msWeekday }
+        : { id: `ms-${Date.now()}`, title: msTitle.trim(), mode: 'date', targetDate: msDate };
+    onUpdateMilestones([...(data.milestones || []), item]);
     setMsTitle('');
     setShowAddMilestone(false);
   };
@@ -600,11 +622,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
 
-              {/* Research Milestone Countdowns */}
+              {/* Research Milestone Countdowns (Fixed Date + Weekly Recurring) */}
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 {milestones.map((ms) => {
-                  const daysLeft = calcDaysLeft(ms.targetDate);
-                  const urgent = daysLeft <= 3;
+                  const daysLeft = calcMilestoneDaysLeft(ms);
+                  const isWeekly = ms.mode === 'weekly';
+                  const urgent = daysLeft <= 2;
                   return (
                     <div
                       key={ms.id}
@@ -616,6 +639,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     >
                       <Flag className={`h-3 w-3 ${urgent ? 'text-warm' : 'text-brand'}`} />
                       <span className="font-medium">{ms.title}</span>
+                      {isWeekly && (
+                        <span className="rounded bg-subtle px-1 py-0.5 text-[10px] font-medium text-muted">
+                          {getWeekdayFullLabel(ms.weekday)}
+                        </span>
+                      )}
                       <span
                         className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
                           urgent ? 'bg-warm text-white' : 'bg-brand-soft text-brand'
@@ -625,6 +653,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           ? `已超 ${Math.abs(daysLeft)}天`
                           : daysLeft === 0
                           ? '就是今天'
+                          : daysLeft === 1
+                          ? '明天'
                           : `${daysLeft}天后`}
                       </span>
                       <button
@@ -651,28 +681,83 @@ export const Dashboard: React.FC<DashboardProps> = ({
               {showAddMilestone && (
                 <form
                   onSubmit={handleAddMilestone}
-                  className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface/90 p-2.5 backdrop-blur-sm animate-fade-in"
+                  className="space-y-2.5 rounded-2xl border border-line bg-surface/95 p-3 shadow-md backdrop-blur-sm animate-fade-in"
                 >
-                  <input
-                    required
-                    value={msTitle}
-                    onChange={(e) => setMsTitle(e.target.value)}
-                    placeholder="里程碑名称（如：论文投稿 / 开题答辩）"
-                    className="min-w-[180px] flex-1 rounded-xl border border-line bg-elevated px-3 py-1.5 text-xs text-ink outline-none focus:border-brand"
-                  />
-                  <input
-                    required
-                    type="date"
-                    value={msDate}
-                    onChange={(e) => setMsDate(e.target.value)}
-                    className="rounded-xl border border-line bg-elevated px-2.5 py-1.5 text-xs text-ink outline-none focus:border-brand"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-xl bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-hover"
-                  >
-                    添加
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex rounded-xl bg-subtle p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setMsMode('weekly')}
+                        className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                          msMode === 'weekly'
+                            ? 'bg-surface text-brand shadow-sm'
+                            : 'text-muted hover:text-ink'
+                        }`}
+                      >
+                        每周循环
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMsMode('date')}
+                        className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                          msMode === 'date'
+                            ? 'bg-surface text-brand shadow-sm'
+                            : 'text-muted hover:text-ink'
+                        }`}
+                      >
+                        指定日期
+                      </button>
+                    </div>
+
+                    <input
+                      required
+                      value={msTitle}
+                      onChange={(e) => setMsTitle(e.target.value)}
+                      placeholder={
+                        msMode === 'weekly'
+                          ? '例如：课题组例会 / 周报提交'
+                          : '例如：论文投稿截稿 / 开题答辩'
+                      }
+                      className="min-w-[160px] flex-1 rounded-xl border border-line bg-elevated px-3 py-1.5 text-xs text-ink outline-none focus:border-brand"
+                    />
+
+                    {msMode === 'date' && (
+                      <input
+                        required
+                        type="date"
+                        value={msDate}
+                        onChange={(e) => setMsDate(e.target.value)}
+                        className="rounded-xl border border-line bg-elevated px-2.5 py-1.5 text-xs text-ink outline-none focus:border-brand"
+                      />
+                    )}
+
+                    <button
+                      type="submit"
+                      className="rounded-xl bg-brand px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-hover"
+                    >
+                      添加
+                    </button>
+                  </div>
+
+                  {msMode === 'weekly' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-muted">选择循环日：</span>
+                      {WEEKDAY_LABELS.map((w) => (
+                        <button
+                          key={w.value}
+                          type="button"
+                          onClick={() => setMsWeekday(w.value)}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                            msWeekday === w.value
+                              ? 'bg-brand text-white shadow-sm'
+                              : 'bg-subtle text-muted hover:text-ink'
+                          }`}
+                        >
+                          {w.full}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </form>
               )}
             </div>

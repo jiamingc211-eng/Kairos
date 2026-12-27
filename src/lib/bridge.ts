@@ -1,8 +1,10 @@
 import type {
   AppData,
   AutoUpdateEvent,
+  BatchRecognizedPaper,
   FeedPaperItem,
   GeminiConfig,
+  GeneratedPaperSummary,
   UpdateConfig,
   UserProfile,
   WeatherSnapshot,
@@ -304,6 +306,64 @@ export const bridge = {
     return { ok: false };
   },
 
+  async batchPickAndRecognizePapers(params: {
+    copyToLibrary: boolean;
+    defaultAiId?: string;
+    defaultAiName?: string;
+  }): Promise<{ canceled: boolean; papers: BatchRecognizedPaper[] }> {
+    if (window.luminaAPI) return window.luminaAPI.batchPickAndRecognizePapers(params);
+    return { canceled: true, papers: [] };
+  },
+
+  async batchRecognizeDroppedPaths(params: {
+    filePaths: string[];
+    copyToLibrary: boolean;
+    defaultAiId?: string;
+    defaultAiName?: string;
+  }): Promise<{ papers: BatchRecognizedPaper[] }> {
+    if (window.luminaAPI) return window.luminaAPI.batchRecognizeDroppedPaths(params);
+    return { papers: [] };
+  },
+
+  async generatePaperSummary(params: {
+    title: string;
+    journal?: string;
+    year?: string;
+    abstract?: string;
+    defaultAiId?: string;
+    defaultAiName?: string;
+  }): Promise<GeneratedPaperSummary> {
+    if (window.luminaAPI) return window.luminaAPI.generatePaperSummary(params);
+    return {
+      summaryProblem: `围绕「${params.title}」展开研究。`,
+      summaryMethod: '请在桌面端使用自动识别生成。',
+      summaryConclusion: params.abstract?.slice(0, 120) || '',
+      summary: params.abstract?.slice(0, 140) || params.title,
+      generatedByLabel: `智能解析（${params.defaultAiName || '默认 AI'}）`,
+    };
+  },
+
+  async smartFetchDailyPapers(params: {
+    projectName: string;
+    projectField: string;
+    projectSubtitle?: string;
+    projectGoals?: string;
+    userCustomIntent?: string;
+    manualKeywords?: string[];
+    sources: Array<'OpenAlex' | 'Crossref' | 'arXiv'>;
+    daysWindow: 7 | 30 | 90;
+  }) {
+    if (window.luminaAPI) return window.luminaAPI.smartFetchDailyPapers(params);
+    return { items: [], generatedKeywords: [], synthesizedIntent: '', errors: ['请在桌面客户端中检索'] };
+  },
+
+  onImportProgress(
+    callback: (payload: { current: number; total: number; label: string }) => void
+  ): () => void {
+    if (window.luminaAPI) return window.luminaAPI.onImportProgress(callback);
+    return () => {};
+  },
+
   async saveTextExport(params: { defaultName: string; content: string; ext: 'csv' | 'md' | 'bib' }): Promise<{ canceled: boolean; filePath?: string }> {
     if (window.luminaAPI) return window.luminaAPI.saveTextExport(params);
     const blob = new Blob([params.content], { type: 'text/plain;charset=utf-8' });
@@ -350,6 +410,11 @@ export const bridge = {
   async openLocalFile(filePath: string): Promise<{ ok: boolean; error?: string }> {
     if (window.luminaAPI) return window.luminaAPI.openLocalFile(filePath);
     return { ok: false, error: '请使用桌面客户端打开本地 PDF 文件' };
+  },
+
+  async readPdfBytes(filePath: string): Promise<{ ok: boolean; data?: Uint8Array; error?: string }> {
+    if (window.luminaAPI) return window.luminaAPI.readPdfBytes(filePath);
+    return { ok: false, error: '请在桌面端阅读本地 PDF' };
   },
 
   async openExternal(url: string): Promise<void> {

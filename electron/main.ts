@@ -30,6 +30,11 @@ import {
   lookupPaperMetadata,
 } from './services';
 import {
+  generateSmartSearchQueries,
+  generateStructuredPaperSummary,
+  recognizeAndImportFiles,
+} from './paperIntelligence';
+import {
   initAutoUpdater,
   triggerCheckForUpdates,
   triggerDownloadUpdate,
@@ -225,6 +230,145 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(
+    'file:batch-pick-recognize',
+    async (
+      event,
+      params: { copyToLibrary: boolean; defaultAiId?: string; defaultAiName?: string }
+    ) => {
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: '选择一篇或多篇文献（支持同时多选 PDF / BibTeX / RIS）',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: '科研文献与题录 (PDF / BibTeX / RIS)', extensions: ['pdf', 'bib', 'ris', 'caj', 'docx'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      });
+      if (canceled || filePaths.length === 0) {
+        return { canceled: true, papers: [] };
+      }
+      const papers = await recognizeAndImportFiles({
+        filePaths,
+        copyToLibrary: params.copyToLibrary,
+        defaultAiId: params.defaultAiId,
+        defaultAiName: params.defaultAiName,
+        onProgress: (current, total, label) => {
+          event.sender.send('import:progress', { current, total, label });
+        },
+      });
+      return { canceled: false, papers };
+    }
+  );
+
+  ipcMain.handle(
+    'file:batch-drop-recognize',
+    async (
+      event,
+      params: {
+        filePaths: string[];
+        copyToLibrary: boolean;
+        defaultAiId?: string;
+        defaultAiName?: string;
+      }
+    ) => {
+      const papers = await recognizeAndImportFiles({
+        filePaths: params.filePaths,
+        copyToLibrary: params.copyToLibrary,
+        defaultAiId: params.defaultAiId,
+        defaultAiName: params.defaultAiName,
+        onProgress: (current, total, label) => {
+          event.sender.send('import:progress', { current, total, label });
+        },
+      });
+      return { papers };
+    }
+  );
+
+  ipcMain.handle(
+    'service:generate-paper-summary',
+    async (
+      _event,
+      params: {
+        title: string;
+        journal?: string;
+        year?: string;
+        abstract?: string;
+        defaultAiId?: string;
+        defaultAiName?: string;
+      }
+    ) => generateStructuredPaperSummary(params)
+  );
+
+  ipcMain.handle(
+    'service:smart-daily-papers',
+    async (
+      _event,
+      params: {
+        projectName: string;
+        projectField: string;
+        projectSubtitle?: string;
+        projectGoals?: string;
+        userCustomIntent?: string;
+        manualKeywords?: string[];
+        sources: Array<'OpenAlex' | 'Crossref' | 'arXiv'>;
+        daysWindow: 7 | 30 | 90;
+      }
+    ) => {
+      const plan = await generateSmartSearchQueries({
+        projectName: params.projectName,
+        projectField: params.projectField,
+        projectSubtitle: params.projectSubtitle,
+        projectGoals: params.projectGoals,
+        userCustomIntent: params.userCustomIntent,
+      });
+
+      const manual = (params.manualKeywords || []).map((k) => k.trim()).filter(Boolean);
+      const searchPhrases = plan.queries.length > 0 ? plan.queries : manual;
+      if (searchPhrases.length === 0) {
+        return {
+          items: [],
+          generatedKeywords: [],
+          synthesizedIntent: plan.synthesizedIntent,
+          errors: ['请填写课题描述或输入你想查找的文献内容'],
+        };
+      }
+
+      // Query using up to 2 distinct smart phrases in parallel for high recall & accuracy
+      const distinctQueries = [...new Set([...searchPhrases.slice(0, 2), ...manual.slice(0, 1)])].slice(0, 2);
+      const batches = await Promise.all(
+        distinctQueries.map((q) =>
+          fetchDailyPapers({
+            keywords: [q],
+            sources: params.sources,
+            daysWindow: params.daysWindow,
+          })
+        )
+      );
+
+      const allItems = batches.flatMap((b) => b.items);
+      const allErrors = [...new Set(batches.flatMap((b) => b.errors))];
+
+      // Deduplicate merged results
+      const seen = new Set<string>();
+      const unique = allItems.filter((item) => {
+        const key = item.doi
+          ? `doi:${item.doi.toLowerCase().trim()}`
+          : `t:${item.title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '')}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      unique.sort((a, b) => (b.publishedDate || '').localeCompare(a.publishedDate || ''));
+
+      return {
+        items: unique.slice(0, 32),
+        generatedKeywords: plan.displayKeywords,
+        synthesizedIntent: plan.synthesizedIntent,
+        errors: allErrors,
+      };
+    }
+  );
+
+  ipcMain.handle(
     'file:save-text-export',
     async (
       _event,
@@ -268,14 +412,36 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('file:open-local', async (_event, filePath: string) => {
-    if (!filePath || !fs.existsSync(filePath)) {
+    let resolved = filePath;
+    if (resolved && !fs.existsSync(resolved)) {
+      const candidate = path.join(getDataDir(), 'attachments', path.basename(resolved));
+      if (fs.existsSync(candidate)) resolved = candidate;
+    }
+    if (!resolved || !fs.existsSync(resolved)) {
       return { ok: false, error: '找不到该本地文件，可能已被移动或删除' };
     }
-    const err = await shell.openPath(filePath);
+    const err = await shell.openPath(resolved);
     if (err) {
       return { ok: false, error: err };
     }
     return { ok: true };
+  });
+
+  ipcMain.handle('file:read-pdf-bytes', async (_event, filePath: string) => {
+    let resolved = filePath;
+    if (resolved && !fs.existsSync(resolved)) {
+      const candidate = path.join(getDataDir(), 'attachments', path.basename(resolved));
+      if (fs.existsSync(candidate)) resolved = candidate;
+    }
+    if (!resolved || !fs.existsSync(resolved)) {
+      return { ok: false, error: '找不到本地 PDF 文件，请重新绑定该文献的 PDF 附件' };
+    }
+    try {
+      const buf = fs.readFileSync(resolved);
+      return { ok: true, data: new Uint8Array(buf) };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message || '读取 PDF 文件失败' };
+    }
   });
 
   ipcMain.handle('app:open-external', async (_event, url: string) => {

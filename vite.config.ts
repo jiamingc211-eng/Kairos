@@ -10,6 +10,7 @@ export default defineConfig({
     strictPort: true,
   },
   build: {
+    target: 'esnext',
     outDir: 'dist',
     emptyOutDir: true,
   },

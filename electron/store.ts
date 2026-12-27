@@ -25,11 +25,11 @@ export const DEFAULT_AI_LINKS = [
     name: 'Gemini',
     url: 'https://gemini.google.com/app',
     tagline: '长上下文多模态强项，适合整篇英文论文精读',
-    badgeColor: '#2B7A5F',
+    badgeColor: '#1E5EFF',
   },
   {
     id: 'chatgpt',
-    name: 'ChatGPT (GPT)',
+    name: 'ChatGPT',
     url: 'https://chatgpt.com',
     tagline: '综合科研写作、代码调试与英文润色全能助手',
     badgeColor: '#10A37F',
@@ -39,21 +39,7 @@ export const DEFAULT_AI_LINKS = [
     name: 'Kimi',
     url: 'https://kimi.moonshot.cn',
     tagline: '支持直接拖入长篇 PDF 文献解析与总结',
-    badgeColor: '#5B5CE6',
-  },
-  {
-    id: 'claude',
-    name: 'Claude',
-    url: 'https://claude.ai',
-    tagline: '逻辑严谨细腻，擅长学术论证结构与代码工程',
-    badgeColor: '#D97757',
-  },
-  {
-    id: 'metaso',
-    name: '秘塔 AI 搜索',
-    url: 'https://metaso.cn',
-    tagline: '学术模式直达文献出处，快速调研陌生领域',
-    badgeColor: '#E69535',
+    badgeColor: '#161925',
   },
 ];
 

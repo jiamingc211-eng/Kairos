@@ -26,11 +26,15 @@ import {
 } from 'lucide-react';
 import type { LiteratureItem, PaperStatus } from '../../types/models';
 import { bridge } from '../../lib/bridge';
+import { PdfReaderModal } from './PdfReaderModal';
 
 interface LiteratureTabProps {
   projectId: string;
   items: LiteratureItem[];
+  defaultAiId: string;
+  defaultAiName: string;
   onAdd: (item: Omit<LiteratureItem, 'id' | 'addedAt' | 'updatedAt'>) => void;
+  onAddMany: (items: Array<Omit<LiteratureItem, 'id' | 'addedAt' | 'updatedAt'>>) => void;
   onUpdate: (id: string, patch: Partial<LiteratureItem>) => void;
   onDelete: (id: string) => void;
   onAskAiAboutPaper: (paper: LiteratureItem) => void;
@@ -112,7 +116,10 @@ function formatDuration(totalSeconds: number, live = false): string {
 export const LiteratureTab: React.FC<LiteratureTabProps> = ({
   projectId,
   items,
+  defaultAiId,
+  defaultAiName,
   onAdd,
+  onAddMany,
   onUpdate,
   onDelete,
   onAskAiAboutPaper,
@@ -130,7 +137,21 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
+  const [batchImporting, setBatchImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+  const [savingSingle, setSavingSingle] = useState(false);
+  const [readerPaperId, setReaderPaperId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState('');
+
+  useEffect(() => {
+    const unsub = bridge.onImportProgress((p) => setImportProgress(p));
+    return unsub;
+  }, []);
 
   // Live reading timer state (one active paper at a time)
   const [readingPaperId, setReadingPaperId] = useState<string | null>(null);
@@ -283,6 +304,22 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
       setUrl(meta.url || '');
       setAbstract(meta.abstract || '');
       setCitations(meta.citations);
+
+      // Automatically generate 3-part Chinese summary according to Default AI!
+      if (meta.title) {
+        const gen = await bridge.generatePaperSummary({
+          title: meta.title,
+          journal: meta.journal,
+          year: meta.year,
+          abstract: meta.abstract,
+          defaultAiId,
+          defaultAiName,
+        });
+        setSummary(gen.summary);
+        setSummaryProblem(gen.summaryProblem);
+        setSummaryMethod(gen.summaryMethod);
+        setSummaryConclusion(gen.summaryConclusion);
+      }
     } catch (err) {
       setLookupError((err as Error).message || '未能获取到元数据');
     } finally {
@@ -302,51 +339,142 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
     }
   };
 
+  const handleOpenInReader = (paper: LiteratureItem) => {
+    if (readingPaperId) stopReadingTimer(true);
+    setReaderPaperId(paper.id);
+  };
+
   const handleOpenPdf = async (paper: LiteratureItem) => {
-    if (!paper.pdfPath) return;
-    const res = await bridge.openLocalFile(paper.pdfPath);
-    if (!res.ok) {
-      showToast(res.error || '无法打开该本地文件');
-      return;
-    }
-    // Automatically start reading timer when user opens the PDF
-    if (readingPaperId !== paper.id) {
-      toggleReadingTimer(paper);
-      showToast(`已打开 PDF 并自动开始记录「${paper.title.slice(0, 18)}...」的阅读时长`);
+    handleOpenInReader(paper);
+  };
+
+  const handleSaveNewPaper = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || savingSingle) return;
+    setSavingSingle(true);
+    try {
+      const tags = tagsInput
+        .split(/[,，;；]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      let finalProblem = summaryProblem.trim();
+      let finalMethod = summaryMethod.trim();
+      let finalConclusion = summaryConclusion.trim();
+      let finalSummary = summary.trim();
+
+      // Auto-generate summary via Default AI if user didn't manually type one
+      if (!finalProblem && !finalMethod && !finalConclusion && !finalSummary) {
+        const gen = await bridge.generatePaperSummary({
+          title: title.trim(),
+          journal: journal.trim(),
+          year: year.trim(),
+          abstract: abstract.trim(),
+          defaultAiId,
+          defaultAiName,
+        });
+        finalProblem = gen.summaryProblem;
+        finalMethod = gen.summaryMethod;
+        finalConclusion = gen.summaryConclusion;
+        finalSummary = gen.summary;
+        if (!tags.includes(gen.generatedByLabel)) tags.push(gen.generatedByLabel);
+      }
+
+      onAdd({
+        projectId,
+        title: title.trim(),
+        authors: authors.trim() || '未知作者',
+        journal: journal.trim() || '未注明期刊',
+        year: year.trim() || String(new Date().getFullYear()),
+        doi: doi.trim() || undefined,
+        url: url.trim() || (doi.trim() ? `https://doi.org/${doi.trim()}` : undefined),
+        pdfPath: pdfPath || undefined,
+        abstract: abstract.trim() || undefined,
+        summary: finalSummary || undefined,
+        summaryProblem: finalProblem || undefined,
+        summaryMethod: finalMethod || undefined,
+        summaryConclusion: finalConclusion || undefined,
+        tags,
+        status,
+        rating,
+        readingSeconds: 0,
+        citations,
+        notes: '',
+      });
+      setShowModal(false);
+      resetForm();
+    } finally {
+      setSavingSingle(false);
     }
   };
 
-  const handleSaveNewPaper = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    const tags = tagsInput
-      .split(/[,，;；]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+  const handleBatchFileImport = async () => {
+    if (batchImporting) return;
+    setBatchImporting(true);
+    setImportProgress(null);
+    try {
+      const res = await bridge.batchPickAndRecognizePapers({
+        copyToLibrary: true,
+        defaultAiId,
+        defaultAiName,
+      });
+      if (!res.canceled && res.papers.length > 0) {
+        onAddMany(
+          res.papers.map((p) => ({
+            projectId,
+            title: p.title,
+            authors: p.authors,
+            journal: p.journal,
+            year: p.year,
+            doi: p.doi,
+            url: p.url,
+            pdfPath: p.pdfPath,
+            abstract: p.abstract,
+            summary: p.summary,
+            summaryProblem: p.summaryProblem,
+            summaryMethod: p.summaryMethod,
+            summaryConclusion: p.summaryConclusion,
+            tags: p.tags,
+            status: 'unread' as PaperStatus,
+            rating: 4,
+            readingSeconds: 0,
+            citations: p.citations,
+            notes: '',
+          }))
+        );
+        showToast(
+          `成功批量导入 ${res.papers.length} 篇文献（已自动识别期刊名、年份并按 ${defaultAiName} 生成清晰概要）！`
+        );
+      }
+    } catch (err) {
+      showToast((err as Error).message || '批量导入失败');
+    } finally {
+      setBatchImporting(false);
+      setImportProgress(null);
+    }
+  };
 
-    onAdd({
-      projectId,
-      title: title.trim(),
-      authors: authors.trim() || '未知作者',
-      journal: journal.trim() || '未注明期刊',
-      year: year.trim() || String(new Date().getFullYear()),
-      doi: doi.trim() || undefined,
-      url: url.trim() || (doi.trim() ? `https://doi.org/${doi.trim()}` : undefined),
-      pdfPath: pdfPath || undefined,
-      abstract: abstract.trim() || undefined,
-      summary: summary.trim() || undefined,
-      summaryProblem: summaryProblem.trim() || undefined,
-      summaryMethod: summaryMethod.trim() || undefined,
-      summaryConclusion: summaryConclusion.trim() || undefined,
-      tags,
-      status,
-      rating,
-      readingSeconds: 0,
-      citations,
-      notes: '',
-    });
-    setShowModal(false);
-    resetForm();
+  const handleRegenerateSummary = async (paper: LiteratureItem) => {
+    setRegeneratingId(paper.id);
+    try {
+      const gen = await bridge.generatePaperSummary({
+        title: paper.title,
+        journal: paper.journal,
+        year: paper.year,
+        abstract: paper.abstract,
+        defaultAiId,
+        defaultAiName,
+      });
+      onUpdate(paper.id, {
+        summary: gen.summary,
+        summaryProblem: gen.summaryProblem,
+        summaryMethod: gen.summaryMethod,
+        summaryConclusion: gen.summaryConclusion,
+      });
+      showToast(`已按默认 AI（${defaultAiName}）重新生成清晰三段式概要`);
+    } finally {
+      setRegeneratingId(null);
+    }
   };
 
   const previewStandardName = formatPaperStandardName({ year, journal, title });
@@ -408,46 +536,53 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
     e.preventDefault();
     setIsDraggingPdf(false);
     const files = Array.from(e.dataTransfer.files || []).filter((f) =>
-      /\.(pdf|caj|docx|md)$/i.test(f.name)
+      /\.(pdf|bib|ris|caj|docx)$/i.test(f.name)
     );
     if (files.length === 0) return;
 
-    let importedCount = 0;
-    for (const file of files) {
-      const diskPath = bridge.getDroppedFilePath(file);
-      let savedPath: string | undefined;
-      if (diskPath) {
-        const imp = await bridge.importPdfByPath(diskPath, true);
-        if (imp.ok) savedPath = imp.filePath;
-      }
-      const rawBase = file.name.replace(/\.[^.]+$/, '').trim();
-      // Smart parse if file is already named "2025-Nature-Paper Title"
-      const parts = rawBase.split('-').map((s) => s.trim());
-      let parsedYear = String(new Date().getFullYear());
-      let parsedJournal = '本地导入PDF';
-      let parsedTitle = rawBase;
-      if (parts.length >= 3 && /^(19|20)\d{2}$/.test(parts[0])) {
-        parsedYear = parts[0];
-        parsedJournal = parts[1] || '未注明期刊';
-        parsedTitle = parts.slice(2).join('-');
-      }
-      onAdd({
-        projectId,
-        title: parsedTitle,
-        authors: '待补充作者（可在笔记区点 DOI 自动补全）',
-        journal: parsedJournal,
-        year: parsedYear,
-        pdfPath: savedPath,
-        tags: ['PDF拖入'],
-        status: 'unread',
-        rating: 4,
-        readingSeconds: 0,
-        notes: '',
+    const paths = files.map((f) => bridge.getDroppedFilePath(f)).filter(Boolean);
+    if (paths.length === 0) return;
+
+    setBatchImporting(true);
+    setImportProgress({ current: 1, total: paths.length, label: files[0].name });
+    try {
+      const res = await bridge.batchRecognizeDroppedPaths({
+        filePaths: paths,
+        copyToLibrary: true,
+        defaultAiId,
+        defaultAiName,
       });
-      importedCount++;
-    }
-    if (importedCount > 0) {
-      showToast(`已成功拖入导入 ${importedCount} 篇本地文献！`);
+      if (res.papers.length > 0) {
+        onAddMany(
+          res.papers.map((p) => ({
+            projectId,
+            title: p.title,
+            authors: p.authors,
+            journal: p.journal,
+            year: p.year,
+            doi: p.doi,
+            url: p.url,
+            pdfPath: p.pdfPath,
+            abstract: p.abstract,
+            summary: p.summary,
+            summaryProblem: p.summaryProblem,
+            summaryMethod: p.summaryMethod,
+            summaryConclusion: p.summaryConclusion,
+            tags: p.tags,
+            status: 'unread' as PaperStatus,
+            rating: 4,
+            readingSeconds: 0,
+            citations: p.citations,
+            notes: '',
+          }))
+        );
+        showToast(
+          `已自动识别并导入 ${res.papers.length} 篇文献（期刊名与 ${defaultAiName} 概要已自动生成）！`
+        );
+      }
+    } finally {
+      setBatchImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -499,15 +634,15 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="hidden items-center gap-1 rounded-xl bg-subtle px-3 py-2 text-xs text-muted sm:inline-flex">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="hidden items-center gap-1 rounded-xl bg-subtle px-3 py-2 text-xs text-muted xl:inline-flex">
               <Clock className="h-3.5 w-3.5 text-brand" />
               累计阅读：{formatDuration(totalReadingSecondsAll)}
             </span>
             <button
               onClick={handleExportCsv}
               className="flex items-center gap-1 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-ink transition hover:border-brand-border hover:text-brand"
-              title="将当前课题文献清单、概要、星级与阅读时长导出为 Excel 可打开的 CSV 表格"
+              title="导出当前课题文献总表 (Excel CSV)"
             >
               <Download className="h-3.5 w-3.5 text-brand" />
               导出表格
@@ -517,10 +652,23 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                 resetForm();
                 setShowModal(true);
               }}
-              className="flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-brand-hover"
+              className="flex items-center gap-1 rounded-xl border border-brand-border bg-brand-soft px-3 py-2 text-xs font-semibold text-brand transition hover:bg-brand hover:text-white"
             >
-              <Plus className="h-4 w-4" />
-              导入文献 / DOI 抓取
+              <Plus className="h-3.5 w-3.5" />
+              DOI / 手动录入
+            </button>
+            <button
+              onClick={handleBatchFileImport}
+              disabled={batchImporting}
+              className="flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
+              title="可同时框选多篇 PDF 或 .bib / .ris 文件，自动识别期刊名并生成文献概要"
+            >
+              {batchImporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <UploadCloud className="h-4 w-4" />
+              )}
+              批量导入文件（多选 PDF）
             </button>
           </div>
         </div>
@@ -581,6 +729,36 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Live Batch Import & Auto-Recognition Progress Bar */}
+      {batchImporting && (
+        <div className="rounded-2xl border border-brand-border bg-brand-soft/80 p-3.5 text-xs text-ink space-y-2 animate-fade-in">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2 font-semibold text-brand">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              正在批量识别期刊名、年份，并按默认 AI（{defaultAiName}）自动生成中文概要...
+            </span>
+            {importProgress && (
+              <span className="font-mono font-bold text-brand">
+                {importProgress.current} / {importProgress.total}
+              </span>
+            )}
+          </div>
+          {importProgress && (
+            <>
+              <p className="truncate text-[11px] text-muted">当前文件：{importProgress.label}</p>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                <div
+                  className="h-full rounded-full bg-brand transition-all duration-300"
+                  style={{
+                    width: `${Math.round((importProgress.current / Math.max(1, importProgress.total)) * 100)}%`,
+                  }}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Live Reading Status Banner */}
       {readingPaperId && (
@@ -665,12 +843,18 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
 
                       {paper.pdfPath && (
                         <button
-                          onClick={() => handleOpenPdf(paper)}
-                          className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-brand hover:text-white transition"
-                          title="打开本地 PDF 并开始计时"
+                          onClick={() => handleOpenInReader(paper)}
+                          className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand transition hover:bg-brand hover:text-white"
+                          title="在 Kairos 内置标注阅读器中打开并自动计算阅读时长"
                         >
-                          <FileText className="h-3 w-3" /> PDF 直开
+                          <FileText className="h-3 w-3" /> 内置阅读器
                         </button>
+                      )}
+
+                      {paper.annotations && paper.annotations.length > 0 && (
+                        <span className="rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-warm">
+                          {paper.annotations.length} 处标注
+                        </span>
                       )}
 
                       {paper.citations !== undefined && paper.citations > 0 && (
@@ -689,14 +873,12 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                       ))}
                     </div>
 
-                    {/* Standardized Title: 年份-期刊名-文献名 */}
+                    {/* Standardized Title: 年份-期刊名-文献名 (Click opens Built-in Reader!) */}
                     <div className="flex items-start gap-2">
                       <button
-                        onClick={() =>
-                          setExpandedNoteId(isNoteExpanded ? null : paper.id)
-                        }
+                        onClick={() => handleOpenInReader(paper)}
                         className="text-left text-sm font-bold leading-snug text-ink hover:text-brand"
-                        title="点击展开精读笔记与详细编辑"
+                        title="点击进入内置标注阅读器（打开自动计时、关闭自动结算）"
                       >
                         {stdName}
                       </button>
@@ -753,33 +935,22 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                       </span>
                     </div>
 
-                    {/* Reading Duration + Timer Button */}
-                    <div
-                      className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 ${
-                        isTimingThis
-                          ? 'border-brand bg-brand-soft/60'
-                          : 'border-line/80 bg-elevated'
-                      }`}
-                    >
+                    {/* Reading Duration + Built-in Annotator Reader Launch Button */}
+                    <div className="flex items-center gap-2 rounded-xl border border-line/80 bg-elevated px-2.5 py-1.5">
                       <div className="flex flex-col">
                         <span className="flex items-center gap-1 font-mono text-xs font-bold text-ink">
-                          <Clock className={`h-3.5 w-3.5 ${isTimingThis ? 'text-brand' : 'text-muted'}`} />
+                          <Clock className="h-3.5 w-3.5 text-brand" />
                           {formatDuration(liveTotalSecs, isTimingThis)}
                         </span>
-                        <span className="text-[10px] text-muted">
-                          {isTimingThis ? '阅读计时中...' : '累计阅读时长'}
-                        </span>
+                        <span className="text-[10px] text-muted">阅读时长（自动统计）</span>
                       </div>
                       <button
-                        onClick={() => toggleReadingTimer(paper)}
-                        className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${
-                          isTimingThis
-                            ? 'bg-brand text-white hover:bg-brand-hover'
-                            : 'bg-brand-soft text-brand hover:bg-brand hover:text-white'
-                        }`}
-                        title={isTimingThis ? '暂停并保存阅读时长' : '开始阅读计时'}
+                        onClick={() => handleOpenInReader(paper)}
+                        className="flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-brand-hover"
+                        title="打开内置阅读器进行荧光标注、画下划线与批注，并按开合时间自动计算阅读时长"
                       >
-                        {isTimingThis ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                        <BookOpen className="h-3.5 w-3.5" />
+                        阅读标注
                       </button>
                     </div>
 
@@ -879,12 +1050,25 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                       </span>
                       <div className="flex items-center gap-2">
                         <button
+                          onClick={() => handleRegenerateSummary(paper)}
+                          disabled={regeneratingId === paper.id}
+                          className="inline-flex items-center gap-1 rounded-lg border border-brand-border bg-surface px-2.5 py-1 text-[11px] font-medium text-brand transition hover:bg-brand hover:text-white disabled:opacity-50"
+                          title={`按当前默认 AI（${defaultAiName}）自动识别并生成三段式中文概要`}
+                        >
+                          {regeneratingId === paper.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Wand2 className="h-3 w-3" />
+                          )}
+                          自动生成概要 ({defaultAiName})
+                        </button>
+                        <button
                           onClick={() => onAskAiSummarizePaper(paper)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-surface border border-brand-border px-2.5 py-1 text-[11px] font-medium text-brand hover:bg-brand hover:text-white transition"
-                          title="自动复制提炼提示词，去 AI 生成清晰的三段式中文概要"
+                          className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-muted transition hover:border-brand-border hover:text-brand"
+                          title={`打开 ${defaultAiName} 深度追问这篇文献`}
                         >
                           <Sparkles className="h-3 w-3" />
-                          用 AI 提炼清晰概要
+                          去 {defaultAiName} 追问
                         </button>
                         {!isNoteExpanded && (
                           <button
@@ -1375,15 +1559,44 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-brand px-5 py-2 text-xs font-medium text-white hover:bg-brand-hover"
+                  disabled={savingSingle}
+                  className="flex items-center gap-1.5 rounded-xl bg-brand px-5 py-2 text-xs font-medium text-white hover:bg-brand-hover disabled:opacity-60"
                 >
-                  按规范命名导入
+                  {savingSingle && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {savingSingle ? `正在生成 ${defaultAiName} 概要...` : '按规范命名导入（自动生成概要）'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* Dedicated Built-in PDF Reader & Annotator (Tracks Open-to-Close Reading Duration Automatically) */}
+      {readerPaperId &&
+        (() => {
+          const activePaper = items.find((p) => p.id === readerPaperId);
+          if (!activePaper) return null;
+          return (
+            <PdfReaderModal
+              paper={activePaper}
+              defaultAiName={defaultAiName}
+              onClose={() => setReaderPaperId(null)}
+              onUpdatePaper={(patch) => onUpdate(activePaper.id, patch)}
+              onFlushReadingSeconds={(addedSeconds) => {
+                const latest = itemsRef.current.find((p) => p.id === activePaper.id);
+                if (latest && addedSeconds > 0) {
+                  onUpdate(activePaper.id, {
+                    readingSeconds: (latest.readingSeconds || 0) + addedSeconds,
+                  });
+                }
+              }}
+              onPickPdfForPaper={async () => {
+                await handlePickPdf(activePaper.id);
+              }}
+              onAskAiAboutPaper={() => onAskAiAboutPaper(activePaper)}
+            />
+          );
+        })()}
     </div>
   );
 };

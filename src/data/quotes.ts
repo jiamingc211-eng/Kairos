@@ -1,6 +1,6 @@
 import type { AiWebLink, QuoteItem, ThemeId } from '../types/models';
 
-export const DEFAULT_AI_LINKS: AiWebLink[] = [
+export const PRESET_AI_CATALOG: AiWebLink[] = [
   {
     id: 'deepseek',
     name: 'DeepSeek',
@@ -20,11 +20,11 @@ export const DEFAULT_AI_LINKS: AiWebLink[] = [
     name: 'Gemini',
     url: 'https://gemini.google.com/app',
     tagline: '长上下文多模态强项，适合整篇英文论文精读',
-    badgeColor: '#2B7A5F',
+    badgeColor: '#1E5EFF',
   },
   {
     id: 'chatgpt',
-    name: 'ChatGPT (GPT)',
+    name: 'ChatGPT',
     url: 'https://chatgpt.com',
     tagline: '综合科研写作、代码调试与英文润色全能助手',
     badgeColor: '#10A37F',
@@ -34,7 +34,21 @@ export const DEFAULT_AI_LINKS: AiWebLink[] = [
     name: 'Kimi',
     url: 'https://kimi.moonshot.cn',
     tagline: '支持直接拖入长篇 PDF 文献解析与总结',
-    badgeColor: '#5B5CE6',
+    badgeColor: '#161925',
+  },
+  {
+    id: 'qwen',
+    name: '通义千问',
+    url: 'https://tongyi.aliyun.com/qianwen/',
+    tagline: '长文档阅读、中英翻译与代码辅助均衡好用',
+    badgeColor: '#615CED',
+  },
+  {
+    id: 'yuanbao',
+    name: '腾讯元宝',
+    url: 'https://yuanbao.tencent.com/chat',
+    tagline: '支持混元与 DeepSeek 双模型及公众号/学术搜索',
+    badgeColor: '#00C58E',
   },
   {
     id: 'claude',
@@ -48,9 +62,32 @@ export const DEFAULT_AI_LINKS: AiWebLink[] = [
     name: '秘塔 AI 搜索',
     url: 'https://metaso.cn',
     tagline: '学术模式直达文献出处，快速调研陌生领域',
-    badgeColor: '#E69535',
+    badgeColor: '#235FE8',
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity',
+    url: 'https://www.perplexity.ai',
+    tagline: '国际实时学术溯源问答与文献交叉查证',
+    badgeColor: '#20808D',
+  },
+  {
+    id: 'chatglm',
+    name: '智谱清言',
+    url: 'https://chatglm.cn',
+    tagline: '清华系科研大模型，内置论文阅读与学术辅助智能体',
+    badgeColor: '#3B6EF6',
+  },
+  {
+    id: 'consensus',
+    name: 'Consensus 学术搜',
+    url: 'https://consensus.app',
+    tagline: '仅基于真实同行评审论文提炼科学共识与证据',
+    badgeColor: '#1E40AF',
   },
 ];
+
+export const DEFAULT_AI_LINKS: AiWebLink[] = PRESET_AI_CATALOG.slice(0, 5);
 
 export const BUILTIN_QUOTES: QuoteItem[] = [
   {
