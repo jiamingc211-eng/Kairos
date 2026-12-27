@@ -1,0 +1,494 @@
+import { app } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AppData } from './types';
+
+export const CURRENT_SCHEMA_VERSION = 3;
+
+export const DEFAULT_AI_LINKS = [
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    url: 'https://chat.deepseek.com',
+    tagline: '深度推理、公式推导与中文科研分析利器',
+    badgeColor: '#3B6EF6',
+  },
+  {
+    id: 'doubao',
+    name: '豆包',
+    url: 'https://www.doubao.com/chat/',
+    tagline: '中文流畅自然，适合文献速读、润色与日常问答',
+    badgeColor: '#2596FF',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    url: 'https://gemini.google.com/app',
+    tagline: '长上下文多模态强项，适合整篇英文论文精读',
+    badgeColor: '#2B7A5F',
+  },
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT (GPT)',
+    url: 'https://chatgpt.com',
+    tagline: '综合科研写作、代码调试与英文润色全能助手',
+    badgeColor: '#10A37F',
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi',
+    url: 'https://kimi.moonshot.cn',
+    tagline: '支持直接拖入长篇 PDF 文献解析与总结',
+    badgeColor: '#5B5CE6',
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    url: 'https://claude.ai',
+    tagline: '逻辑严谨细腻，擅长学术论证结构与代码工程',
+    badgeColor: '#D97757',
+  },
+  {
+    id: 'metaso',
+    name: '秘塔 AI 搜索',
+    url: 'https://metaso.cn',
+    tagline: '学术模式直达文献出处，快速调研陌生领域',
+    badgeColor: '#E69535',
+  },
+];
+
+function getPointerFilePath(): string {
+  return path.join(app.getPath('userData'), 'storage-location.json');
+}
+
+export function getDefaultDataDir(): string {
+  return path.join(app.getPath('userData'), 'data');
+}
+
+export function getStorageLocationInfo(): {
+  currentDir: string;
+  defaultDir: string;
+  isCustom: boolean;
+} {
+  const defaultDir = getDefaultDataDir();
+  const pointerPath = getPointerFilePath();
+  if (fs.existsSync(pointerPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(pointerPath, 'utf-8')) as {
+        customDataDir?: string;
+      };
+      if (parsed.customDataDir && typeof parsed.customDataDir === 'string') {
+        return {
+          currentDir: parsed.customDataDir,
+          defaultDir,
+          isCustom: path.resolve(parsed.customDataDir) !== path.resolve(defaultDir),
+        };
+      }
+    } catch {
+      // ignore invalid pointer
+    }
+  }
+  return { currentDir: defaultDir, defaultDir, isCustom: false };
+}
+
+export function getDataDir(): string {
+  const { currentDir, isCustom } = getStorageLocationInfo();
+  if (!fs.existsSync(currentDir)) {
+    fs.mkdirSync(currentDir, { recursive: true });
+    // Smoothly migrate legacy data if user previously used LuminaLab build
+    if (!isCustom) {
+      try {
+        const appDataRoot = app.getPath('appData');
+        const legacyDir = path.join(appDataRoot, 'luminalab-research-workbench', 'data');
+        if (fs.existsSync(legacyDir)) {
+          fs.cpSync(legacyDir, currentDir, { recursive: true, force: false });
+        }
+      } catch {
+        // ignore migration errors
+      }
+    }
+  }
+  return currentDir;
+}
+
+export function changeDataDir(targetDir: string): {
+  currentDir: string;
+  defaultDir: string;
+  isCustom: boolean;
+} {
+  const resolvedTarget = path.resolve(targetDir);
+  const currentDir = path.resolve(getDataDir());
+  if (resolvedTarget === currentDir) {
+    return getStorageLocationInfo();
+  }
+  if (!fs.existsSync(resolvedTarget)) {
+    fs.mkdirSync(resolvedTarget, { recursive: true });
+  }
+  // Copy all existing accounts, stores, PDFs, wallpapers, avatars into the new directory
+  if (fs.existsSync(currentDir)) {
+    fs.cpSync(currentDir, resolvedTarget, { recursive: true, force: true });
+  }
+  const defaultDir = path.resolve(getDefaultDataDir());
+  const pointerPath = getPointerFilePath();
+  if (resolvedTarget === defaultDir) {
+    if (fs.existsSync(pointerPath)) {
+      fs.unlinkSync(pointerPath);
+    }
+  } else {
+    fs.writeFileSync(
+      pointerPath,
+      JSON.stringify({ customDataDir: resolvedTarget, updatedAt: new Date().toISOString() }, null, 2),
+      'utf-8'
+    );
+  }
+  return getStorageLocationInfo();
+}
+
+export function getAvatarsDir(): string {
+  const dir = path.join(getDataDir(), 'avatars');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+export function copyAvatarToLibrary(sourceFilePath: string): string {
+  const avatarsDir = getAvatarsDir();
+  const ext = path.extname(sourceFilePath).toLowerCase() || '.png';
+  const safeName = `avatar-${Date.now()}${ext}`;
+  const destPath = path.join(avatarsDir, safeName);
+  fs.copyFileSync(sourceFilePath, destPath);
+  return destPath;
+}
+
+export function getAttachmentsDir(): string {
+  const dir = path.join(getDataDir(), 'attachments');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+export function getStoreFilePath(uid?: string | null): string {
+  if (uid) {
+    return path.join(getDataDir(), `store-${uid}.json`);
+  }
+  return path.join(getDataDir(), 'luminalab-store.json');
+}
+
+function todayStr(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function createDefaultData(): AppData {
+  const now = new Date().toISOString();
+  const sampleProjectId = 'proj-welcome-demo';
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    projects: [
+      {
+        id: sampleProjectId,
+        name: '示例课题 · 面向高效储能的新型功能材料设计',
+        subtitle: '点击可修改课题名称、研究方向与关键词，或在主页新建你的真实课题',
+        field: '材料科学与工程',
+        stage: '实验攻关',
+        color: '#2E7D63',
+        icon: 'flask',
+        goals: '系统调研近三年高影响因子文献，完成关键组分筛选与电化学性能验证，并在本季度整理初稿数据。',
+        createdAt: now,
+        updatedAt: now,
+        feed: {
+          keywords: ['energy storage materials', 'solid state electrolyte', 'electrochemistry'],
+          sources: ['OpenAlex', 'Crossref', 'arXiv'],
+          daysWindow: 30,
+          autoRefreshDaily: true,
+          items: [],
+        },
+      },
+    ],
+    literature: [
+      {
+        id: 'lit-demo-1',
+        projectId: sampleProjectId,
+        title: 'Designing high-stability interfacial layers for next-generation energy storage devices',
+        authors: 'A. Lin, S. Chen, M. Zhang et al.',
+        journal: 'Nature Energy (示例文献)',
+        year: '2025',
+        doi: '10.1038/s41560-024-01500-x',
+        url: 'https://www.nature.com/nenergy/',
+        abstract:
+          '这是一条示例文献记录。你可以点击右上角「新增文献」并粘贴真实 DOI 或论文标题，软件会自动从 Crossref / OpenAlex 抓取作者、期刊、摘要与引用数，还可以绑定本地 PDF 文件点击直开。',
+        summary:
+          '提出原位界面钝化策略以抑制储能器件循环过程中的界面阻抗增长，并给出了清晰的对照表征实验框架。',
+        summaryProblem: '下一代储能器件在长循环中面临电极/电解质界面副反应与阻抗急剧上升的难题。',
+        summaryMethod: '引入微量界面改性添加剂构建原位钝化保护层，结合原位 EIS、XRD 与 SEM 对比表征。',
+        summaryConclusion: '界面阻抗显著降低且循环寿命大幅提升，其 4 组梯度对照组实验设计可直接借鉴。',
+        tags: ['界面调控', '综述/核心', '可借鉴表征'],
+        status: 'key',
+        rating: 5,
+        readingSeconds: 1620,
+        citations: 128,
+        notes: '核心思路：通过原位界面钝化显著降低阻抗增长。\n可借鉴点：表征实验中的对照设计非常清晰，适合参考到我们下一组对比测试中。',
+        addedAt: now,
+        updatedAt: now,
+      },
+    ],
+    experiments: [
+      {
+        id: 'exp-demo-1',
+        projectId: sampleProjectId,
+        title: '第一批梯度配比样品制备与基础表征',
+        hypothesis: '当添加剂比例控制在 1.5%–2.5% 区间时，界面稳定性与循环保持率达到最佳平衡。',
+        status: 'running',
+        priority: 'high',
+        startDate: todayStr(-2),
+        dueDate: todayStr(2),
+        steps: [
+          { id: 's1', text: '称量原料并完成真空干燥预处理（80°C, 12 h）', done: true },
+          { id: 's2', text: '制备 4 组不同配比样品（0%, 1%, 2%, 3%）', done: true },
+          { id: 's3', text: '完成 XRD / SEM 微观形貌与相结构测试', done: false },
+          { id: 's4', text: '整理曲线数据并撰写阶段复盘', done: false },
+        ],
+        parameters: '温度：25°C ± 1°C；湿度 < 30%；对照组：未添加界面改性剂。',
+        observations: '2% 组样品成膜均匀度明显优于 3% 组，待进一步做电化学阻抗测试验证。',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'exp-demo-2',
+        projectId: sampleProjectId,
+        title: '对照组重复性验证与误差棒统计',
+        hypothesis: '三组平行样品的相对标准偏差可控制在 3% 以内。',
+        status: 'planned',
+        priority: 'medium',
+        startDate: todayStr(1),
+        dueDate: todayStr(6),
+        steps: [
+          { id: 's5', text: '准备 3 组平行对照组样品', done: false },
+          { id: 's6', text: '在相同测试条件下采集原始数据', done: false },
+          { id: 's7', text: '绘制带误差棒的对比图并归档', done: false },
+        ],
+        parameters: '平行样数量 n = 3。',
+        observations: '',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    notes: [
+      {
+        id: 'note-demo-1',
+        projectId: sampleProjectId,
+        title: '组会灵感与下一步思考',
+        content:
+          '### 本周核心推进点\n- 先把「每日文献推送」里的关键词改成你当前课题的英文核心词，点一次立即更新，就能持续追踪最新论文。\n- 遇到看不懂的公式或实验异常，直接点击右上角 **Gemini 科研助手**，勾选「携带当前课题上下文」提问。\n- 所有数据默认保存在你的电脑本地，后期软件升级时数据自动平滑继承。',
+        pinned: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    chatsByScope: {},
+    focusHistory: [],
+    customQuotes: [],
+    favoriteQuoteIds: [],
+    settings: {
+      theme: 'morning-grove',
+      researcherName: '科研探索者',
+      weather: {
+        city: '北京',
+      },
+      gemini: {
+        apiKey: '',
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        model: 'gemini-2.5-flash',
+        protocol: 'gemini',
+        temperature: 0.6,
+        systemPrompt:
+          '你是一位严谨、温暖、富有洞察力的科研助手，擅长文献精读、实验方案设计、数据分析思路启发与中英文学术表达润色。请用清晰结构化的中文回答，必要时保留专业英文术语。',
+      },
+      update: {
+        githubOwner: 'jiamingc211-eng',
+        githubRepo: 'Kairos',
+        manifestUrl: '',
+        autoCheckOnLaunch: true,
+      },
+      pomodoroMinutes: 25,
+      aiLinks: DEFAULT_AI_LINKS,
+      defaultAiLinkId: 'deepseek',
+    },
+  };
+}
+
+/**
+ * Future-proof schema migration pipeline.
+ * Whenever a newer version adds fields or restructures collections,
+ * upgrade stored user data safely without losing anything.
+ */
+export function migrateData(raw: Partial<AppData> | null | undefined): AppData {
+  const defaults = createDefaultData();
+  if (!raw || typeof raw !== 'object') {
+    return defaults;
+  }
+
+  const mergedSettings = {
+    ...defaults.settings,
+    ...(raw.settings || {}),
+    weather: {
+      ...defaults.settings.weather,
+      ...(raw.settings?.weather || {}),
+    },
+    gemini: {
+      ...defaults.settings.gemini,
+      ...(raw.settings?.gemini || {}),
+    },
+    update: {
+      ...defaults.settings.update,
+      ...(raw.settings?.update || {}),
+      githubOwner: raw.settings?.update?.githubOwner || defaults.settings.update.githubOwner,
+      githubRepo: raw.settings?.update?.githubRepo || defaults.settings.update.githubRepo,
+    },
+    aiLinks:
+      Array.isArray(raw.settings?.aiLinks) && raw.settings.aiLinks.length > 0
+        ? raw.settings.aiLinks
+        : DEFAULT_AI_LINKS,
+    defaultAiLinkId: raw.settings?.defaultAiLinkId || 'deepseek',
+  };
+
+  const projects = Array.isArray(raw.projects)
+    ? raw.projects.map((p) => ({
+        ...p,
+        feed: {
+          keywords: Array.isArray(p.feed?.keywords) ? p.feed.keywords : [],
+          sources: Array.isArray(p.feed?.sources) && p.feed.sources.length > 0
+            ? p.feed.sources
+            : (['OpenAlex', 'Crossref', 'arXiv'] as Array<'OpenAlex' | 'Crossref' | 'arXiv'>),
+          daysWindow: (p.feed?.daysWindow === 7 || p.feed?.daysWindow === 30 || p.feed?.daysWindow === 90
+            ? p.feed.daysWindow
+            : 30) as 7 | 30 | 90,
+          autoRefreshDaily: p.feed?.autoRefreshDaily ?? true,
+          lastFetchedAt: p.feed?.lastFetchedAt,
+          items: Array.isArray(p.feed?.items) ? p.feed.items : [],
+        },
+      }))
+    : defaults.projects;
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    projects,
+    literature: Array.isArray(raw.literature)
+      ? raw.literature.map((l) => ({
+          ...l,
+          readingSeconds: typeof l.readingSeconds === 'number' ? l.readingSeconds : 0,
+        }))
+      : [],
+    experiments: Array.isArray(raw.experiments) ? raw.experiments : [],
+    notes: Array.isArray(raw.notes) ? raw.notes : [],
+    chatsByScope: raw.chatsByScope && typeof raw.chatsByScope === 'object' ? raw.chatsByScope : {},
+    focusHistory: Array.isArray(raw.focusHistory) ? raw.focusHistory : [],
+    customQuotes: Array.isArray(raw.customQuotes) ? raw.customQuotes : [],
+    favoriteQuoteIds: Array.isArray(raw.favoriteQuoteIds) ? raw.favoriteQuoteIds : [],
+    settings: mergedSettings,
+  };
+}
+
+export function loadStore(uid?: string | null): AppData {
+  const filePath = getStoreFilePath(uid);
+  if (!fs.existsSync(filePath)) {
+    const initial = createDefaultData();
+    saveStore(initial, uid);
+    return initial;
+  }
+
+  try {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const parsed = JSON.parse(content) as Partial<AppData>;
+    const migrated = migrateData(parsed);
+    if ((parsed.schemaVersion ?? 0) < CURRENT_SCHEMA_VERSION) {
+      // Keep a safety backup before upgrading schema
+      const backupPath = path.join(
+        getDataDir(),
+        `backup-v${parsed.schemaVersion ?? 0}-${Date.now()}.json`
+      );
+      fs.writeFileSync(backupPath, content, 'utf-8');
+      saveStore(migrated, uid);
+    }
+    return migrated;
+  } catch (err) {
+    console.error('[Store] Failed to load store, creating recovery backup:', err);
+    try {
+      fs.copyFileSync(filePath, `${filePath}.corrupted-${Date.now()}.bak`);
+    } catch {
+      // ignore
+    }
+    const fallback = createDefaultData();
+    saveStore(fallback, uid);
+    return fallback;
+  }
+}
+
+export function saveStore(data: AppData, uid?: string | null): void {
+  const filePath = getStoreFilePath(uid);
+  const tempPath = `${filePath}.tmp`;
+  const payload: AppData = {
+    ...data,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+  };
+  fs.writeFileSync(tempPath, JSON.stringify(payload, null, 2), 'utf-8');
+  fs.renameSync(tempPath, filePath);
+}
+
+export function copyAttachmentToLibrary(sourceFilePath: string): string {
+  const attachmentsDir = getAttachmentsDir();
+  const baseName = path.basename(sourceFilePath);
+  const safeName = `${Date.now()}-${baseName.replace(/[<>:"/\\|?*]/g, '_')}`;
+  const destPath = path.join(attachmentsDir, safeName);
+  fs.copyFileSync(sourceFilePath, destPath);
+  return destPath;
+}
+
+export function getWallpapersDir(): string {
+  const dir = path.join(getDataDir(), 'wallpapers');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+export function copyWallpaperToLibrary(sourceFilePath: string): string {
+  const wallpapersDir = getWallpapersDir();
+  const ext = path.extname(sourceFilePath).toLowerCase() || '.png';
+  const safeName = `dashboard-bg-${Date.now()}${ext}`;
+  const destPath = path.join(wallpapersDir, safeName);
+  fs.copyFileSync(sourceFilePath, destPath);
+  return destPath;
+}
+
+export function readImageAsDataUrl(filePath: string): string | null {
+  if (!filePath) return null;
+  let resolved = filePath;
+  if (!fs.existsSync(resolved)) {
+    const base = path.basename(filePath);
+    const inWallpapers = path.join(getDataDir(), 'wallpapers', base);
+    const inAvatars = path.join(getDataDir(), 'avatars', base);
+    if (fs.existsSync(inWallpapers)) resolved = inWallpapers;
+    else if (fs.existsSync(inAvatars)) resolved = inAvatars;
+    else return null;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const mimeMap: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+  };
+  const mime = mimeMap[ext] || 'image/png';
+  const buf = fs.readFileSync(resolved);
+  return `data:${mime};base64,${buf.toString('base64')}`;
+}
