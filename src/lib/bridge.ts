@@ -294,6 +294,28 @@ export const bridge = {
     return { canceled: true };
   },
 
+  getDroppedFilePath(file: File): string {
+    if (window.luminaAPI) return window.luminaAPI.getDroppedFilePath(file);
+    return (file as unknown as { path?: string }).path || '';
+  },
+
+  async importPdfByPath(sourcePath: string, copyToLibrary: boolean): Promise<{ ok: boolean; filePath?: string }> {
+    if (window.luminaAPI) return window.luminaAPI.importPdfByPath(sourcePath, copyToLibrary);
+    return { ok: false };
+  },
+
+  async saveTextExport(params: { defaultName: string; content: string; ext: 'csv' | 'md' | 'bib' }): Promise<{ canceled: boolean; filePath?: string }> {
+    if (window.luminaAPI) return window.luminaAPI.saveTextExport(params);
+    const blob = new Blob([params.content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = params.defaultName;
+    a.click();
+    URL.revokeObjectURL(url);
+    return { canceled: false, filePath: params.defaultName };
+  },
+
   async pickWallpaper(): Promise<{ canceled: boolean; filePath?: string; dataUrl?: string }> {
     if (window.luminaAPI) return window.luminaAPI.pickWallpaper();
     return new Promise((resolve) => {

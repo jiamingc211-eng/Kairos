@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   AppData,
   AutoUpdateEvent,
@@ -33,6 +33,9 @@ export interface LuminaAPI {
   changeDataDir: () => Promise<{ canceled: boolean; dataDir?: string; isCustomDataDir?: boolean }>;
   resetDataDir: () => Promise<{ dataDir: string; isCustomDataDir: boolean }>;
   pickAndCopyPdf: (copyToLibrary: boolean) => Promise<{ canceled: boolean; filePath?: string }>;
+  getDroppedFilePath: (file: File) => string;
+  importPdfByPath: (sourcePath: string, copyToLibrary: boolean) => Promise<{ ok: boolean; filePath?: string }>;
+  saveTextExport: (params: { defaultName: string; content: string; ext: 'csv' | 'md' | 'bib' }) => Promise<{ canceled: boolean; filePath?: string }>;
   pickWallpaper: () => Promise<{ canceled: boolean; filePath?: string; dataUrl?: string }>;
   readWallpaper: (filePath: string) => Promise<{ ok: boolean; dataUrl?: string }>;
   openLocalFile: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
@@ -81,6 +84,16 @@ const api: LuminaAPI = {
   changeDataDir: () => ipcRenderer.invoke('app:change-data-dir'),
   resetDataDir: () => ipcRenderer.invoke('app:reset-data-dir'),
   pickAndCopyPdf: (copyToLibrary) => ipcRenderer.invoke('file:pick-pdf', copyToLibrary),
+  getDroppedFilePath: (file: File) => {
+    try {
+      return webUtils?.getPathForFile ? webUtils.getPathForFile(file) : '';
+    } catch {
+      return '';
+    }
+  },
+  importPdfByPath: (sourcePath, copyToLibrary) =>
+    ipcRenderer.invoke('file:import-pdf-path', sourcePath, copyToLibrary),
+  saveTextExport: (params) => ipcRenderer.invoke('file:save-text-export', params),
   pickWallpaper: () => ipcRenderer.invoke('file:pick-wallpaper'),
   readWallpaper: (filePath) => ipcRenderer.invoke('file:read-wallpaper', filePath),
   openLocalFile: (filePath) => ipcRenderer.invoke('file:open-local', filePath),

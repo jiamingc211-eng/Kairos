@@ -9,6 +9,7 @@ import {
   LogOut,
   Moon,
   RefreshCw,
+  Search,
   Settings,
   Sparkles,
   Sun,
@@ -18,18 +19,22 @@ import type {
   AppData,
   AppSettings,
   AutoUpdateEvent,
+  CountdownMilestone,
   ExperimentItem,
   LiteratureItem,
   ProjectItem,
+  QuickTodoItem,
   ResearchNote,
+  ThemeId,
   UserProfile,
   WallpaperConfig,
   WeatherSnapshot,
 } from './types/models';
-import { DEFAULT_AI_LINKS } from './data/quotes';
+import { DEFAULT_AI_LINKS, THEME_OPTIONS } from './data/quotes';
 import { bridge } from './lib/bridge';
 import kairosLogo from './assets/kairos-logo.png';
 import { AuthScreen } from './components/AuthScreen';
+import { CommandPalette, type WorkspaceJumpTab } from './components/CommandPalette';
 import { Dashboard } from './components/Dashboard';
 import { ProjectWorkspace } from './components/ProjectWorkspace';
 import { GeminiDrawer } from './components/GeminiDrawer';
@@ -51,6 +56,8 @@ export const App: React.FC = () => {
     isPortable: false,
   });
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [requestedTab, setRequestedTab] = useState<WorkspaceJumpTab | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // Auto-updater state
@@ -164,6 +171,18 @@ export const App: React.FC = () => {
     const info = await bridge.getAppInfo();
     setAppInfo(info);
   }, []);
+
+  // Global Ctrl+K / Cmd+K Quick Search Shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (currentUser) setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentUser]);
 
   // Apply active theme
   useEffect(() => {
@@ -552,6 +571,21 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleSaveCustomFocusPresets = (presets: number[], defaultMins: number) => {
+    handleUpdateSettings({
+      customFocusPresets: presets,
+      pomodoroMinutes: defaultMins,
+    });
+  };
+
+  const handleUpdateQuickTodos = (todos: QuickTodoItem[]) => {
+    setData((prev) => (prev ? { ...prev, quickTodos: todos } : prev));
+  };
+
+  const handleUpdateMilestones = (milestones: CountdownMilestone[]) => {
+    setData((prev) => (prev ? { ...prev, milestones } : prev));
+  };
+
   const openGeminiWithPrompt = (prompt: string, contextLabel?: string) => {
     setGeminiOpen(true);
     setPendingPrompt({ text: prompt, contextLabel, nonce: Date.now() });
@@ -784,15 +818,45 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
+            {/* Global Search Trigger Pill (Ctrl+K) */}
+            <button
+              onClick={() => setPaletteOpen(true)}
+              className="hidden items-center gap-2 rounded-xl border border-line bg-elevated px-3 py-1.5 text-xs text-muted transition hover:border-brand-border hover:text-ink sm:flex"
+              title="全局搜索课题、文献、实验与笔记 (Ctrl+K)"
+            >
+              <Search className="h-3.5 w-3.5 text-brand" />
+              <span>全局速搜...</span>
+              <kbd className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                Ctrl+K
+              </kbd>
+            </button>
+
+            {/* Quick 1-click Theme Swatch Dots */}
+            <div className="hidden items-center gap-1 rounded-xl border border-line bg-elevated px-2 py-1.5 md:flex">
+              {THEME_OPTIONS.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => handleUpdateSettings({ theme: t.id as ThemeId })}
+                  className={`h-4 w-4 rounded-full transition ${
+                    data.settings.theme === t.id
+                      ? 'scale-110 ring-2 ring-brand ring-offset-1'
+                      : 'opacity-70 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: t.swatches[1] }}
+                  title={`切换主题：${t.name}`}
+                />
+              ))}
+            </div>
+
             <button
               onClick={() =>
                 handleUpdateSettings({
-                  theme: isDark ? 'morning-grove' : 'deep-forest',
+                  theme: isDark ? 'kairos-blue' : 'deep-forest',
                 })
               }
               className="rounded-xl border border-line bg-elevated p-2 text-muted transition hover:border-brand-border hover:text-brand"
-              title={isDark ? '切换到晨光青绿主题' : '切换到深林护眼暗色主题'}
+              title={isDark ? '切换到明亮主题' : '切换到深邃护眼暗色主题'}
             >
               {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -807,7 +871,7 @@ export const App: React.FC = () => {
 
             <button
               onClick={() => {
-                setSettingsTab('update');
+                setSettingsTab('account');
                 setSettingsOpen(true);
               }}
               className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-muted transition hover:border-brand-border hover:text-ink"
@@ -883,6 +947,8 @@ export const App: React.FC = () => {
           {activeProject ? (
             <ProjectWorkspace
               project={activeProject}
+              requestedTab={requestedTab}
+              onClearRequestedTab={() => setRequestedTab(null)}
               literature={activeProjectLiterature}
               experiments={activeProjectExperiments}
               notes={activeProjectNotes}
@@ -915,8 +981,11 @@ export const App: React.FC = () => {
               onToggleFavoriteQuote={handleToggleFavoriteQuote}
               onAddCustomQuote={handleAddCustomQuote}
               onCompleteFocusSession={handleCompleteFocusSession}
+              onSaveCustomFocusPresets={handleSaveCustomFocusPresets}
               onOpenGeminiWithPrompt={(prompt) => openGeminiWithPrompt(prompt, '每日科研寄语')}
               onToggleExperimentStep={handleToggleExperimentStep}
+              onUpdateQuickTodos={handleUpdateQuickTodos}
+              onUpdateMilestones={handleUpdateMilestones}
               wallpaperUrl={wallpaperUrl}
               wallpaperConfig={data.settings.dashboardWallpaper}
               onPickWallpaper={handlePickWallpaper}
@@ -926,6 +995,17 @@ export const App: React.FC = () => {
           )}
         </main>
       </div>
+
+      {/* Global Ctrl+K Search Palette */}
+      <CommandPalette
+        open={paletteOpen}
+        data={data}
+        onClose={() => setPaletteOpen(false)}
+        onJump={(projId, tab) => {
+          setActiveProjectId(projId);
+          if (tab) setRequestedTab(tab);
+        }}
+      />
 
       {/* Global AI Assistant Drawer */}
       <GeminiDrawer

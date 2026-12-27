@@ -162,6 +162,12 @@ export const THEME_OPTIONS: Array<{
   swatches: [string, string, string];
 }> = [
   {
+    id: 'kairos-blue',
+    name: '星辰湛蓝',
+    desc: 'Kairos 标志性宝石蓝 + 星芒琥珀 + 清透瓷白，专注敏锐',
+    swatches: ['#F4F7FC', '#1E5EFF', '#E89B2D'],
+  },
+  {
     id: 'morning-grove',
     name: '晨光青绿',
     desc: '暖象牙白 + 治愈森绿 + 晨光琥珀，清透柔和有生机',
@@ -181,8 +187,8 @@ export const THEME_OPTIONS: Array<{
   },
   {
     id: 'deep-forest',
-    name: '深林护眼',
-    desc: '温润墨绿暗色主题，深夜阅读文献与写论文柔和不刺眼',
+    name: '深邃夜色',
+    desc: '温润护眼暗色主题，深夜阅读文献与写论文柔和不刺眼',
     swatches: ['#131C18', '#4EC096', '#F0AF56'],
   },
 ];

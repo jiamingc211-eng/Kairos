@@ -4,7 +4,10 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  Columns,
+  CopyPlus,
   FlaskConical,
+  LayoutGrid,
   Plus,
   Sparkles,
   Trash2,
@@ -21,11 +24,11 @@ interface ExperimentsTabProps {
   onAskGeminiAboutExp: (exp: ExperimentItem) => void;
 }
 
-const EXP_STATUS_META: Record<ExperimentStatus, { label: string; style: string }> = {
-  planned: { label: '待开始', style: 'bg-subtle text-muted' },
-  running: { label: '进行中', style: 'bg-brand-soft text-brand' },
-  review: { label: '需复盘', style: 'bg-warm-soft text-warm' },
-  completed: { label: '已完成', style: 'bg-brand text-white' },
+const EXP_STATUS_META: Record<ExperimentStatus, { label: string; style: string; dot: string }> = {
+  planned: { label: '待开始', style: 'bg-subtle text-muted', dot: 'bg-slate-400' },
+  running: { label: '进行中', style: 'bg-brand-soft text-brand', dot: 'bg-brand' },
+  review: { label: '需复盘', style: 'bg-warm-soft text-warm', dot: 'bg-warm' },
+  completed: { label: '已完成', style: 'bg-brand text-white', dot: 'bg-emerald-500' },
 };
 
 const PRIO_META: Record<PriorityLevel, { label: string; style: string }> = {
@@ -40,6 +43,18 @@ function todayIso(offset = 0): string {
   return d.toISOString().slice(0, 10);
 }
 
+function getDueBadge(dueDate: string, status: ExperimentStatus): { text: string; urgent: boolean } | null {
+  if (!dueDate || status === 'completed') return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const due = new Date(`${dueDate}T00:00:00`);
+  const diff = Math.round((due.getTime() - today.getTime()) / 86400000);
+  if (diff < 0) return { text: `已逾期 ${Math.abs(diff)} 天`, urgent: true };
+  if (diff === 0) return { text: '今日截止', urgent: true };
+  if (diff <= 3) return { text: `剩 ${diff} 天`, urgent: true };
+  return { text: `剩 ${diff} 天`, urgent: false };
+}
+
 export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
   projectId,
   items,
@@ -49,9 +64,12 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
   onToggleStep,
   onAskGeminiAboutExp,
 }) => {
+  const [viewMode, setViewMode] = useState<'cards' | 'kanban'>('cards');
   const [filter, setFilter] = useState<ExperimentStatus | 'all'>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [newStepDrafts, setNewStepDrafts] = useState<Record<string, string>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState('');
   const [showModal, setShowModal] = useState(false);
 
   // Modal state
@@ -74,7 +92,12 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
     const done = items.filter((e) => e.status === 'completed').length;
     const totalSteps = items.reduce((a, b) => a + b.steps.length, 0);
     const doneSteps = items.reduce((a, b) => a + b.steps.filter((s) => s.done).length, 0);
-    const pct = totalSteps > 0 ? Math.round((doneSteps / totalSteps) * 100) : total > 0 ? Math.round((done / total) * 100) : 0;
+    const pct =
+      totalSteps > 0
+        ? Math.round((doneSteps / totalSteps) * 100)
+        : total > 0
+        ? Math.round((done / total) * 100)
+        : 0;
     return { total, done, totalSteps, doneSteps, pct };
   }, [items]);
 
@@ -110,6 +133,27 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
     setShowModal(false);
   };
 
+  const handleCloneExperiment = (exp: ExperimentItem) => {
+    onAdd({
+      projectId,
+      title: `${exp.title}（新批次）`,
+      hypothesis: exp.hypothesis,
+      status: 'planned',
+      priority: exp.priority,
+      startDate: todayIso(0),
+      dueDate: todayIso(5),
+      steps: exp.steps.map((s, idx) => ({
+        id: `step-${Date.now()}-${idx}`,
+        text: s.text,
+        done: false,
+      })),
+      parameters: exp.parameters,
+      observations: '',
+    });
+    setToastMsg(`已克隆实验方案「${exp.title}」，可直接修改新批次参数！`);
+    setTimeout(() => setToastMsg(''), 3200);
+  };
+
   const handleAddStepInline = (exp: ExperimentItem) => {
     const text = (newStepDrafts[exp.id] || '').trim();
     if (!text) return;
@@ -127,7 +171,8 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
           <div className="flex-1 min-w-[240px]">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-ink">
-                课题实验总进度（已完成 {summary.done}/{summary.total} 项实验 · {summary.doneSteps}/{summary.totalSteps} 个步骤）
+                课题实验总进度（已完成 {summary.done}/{summary.total} 项实验 · {summary.doneSteps}/
+                {summary.totalSteps} 个步骤）
               </span>
               <span className="font-bold text-brand">{summary.pct}%</span>
             </div>
@@ -140,19 +185,42 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* View Mode Toggle: Detail Cards vs 4-Column Kanban */}
             <div className="flex items-center gap-1 rounded-xl bg-subtle p-1">
-              {(['all', 'planned', 'running', 'review', 'completed'] as const).map((st) => (
-                <button
-                  key={st}
-                  onClick={() => setFilter(st)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                    filter === st ? 'bg-surface text-brand shadow-sm' : 'text-muted hover:text-ink'
-                  }`}
-                >
-                  {st === 'all' ? '全部' : EXP_STATUS_META[st].label}
-                </button>
-              ))}
+              <button
+                onClick={() => setViewMode('cards')}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === 'cards' ? 'bg-surface text-brand shadow-sm' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" /> 详情卡片
+              </button>
+              <button
+                onClick={() => setViewMode('kanban')}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === 'kanban' ? 'bg-surface text-brand shadow-sm' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Columns className="h-3.5 w-3.5" /> 四栏看板
+              </button>
             </div>
+
+            {viewMode === 'cards' && (
+              <div className="flex items-center gap-1 rounded-xl bg-subtle p-1">
+                {(['all', 'planned', 'running', 'review', 'completed'] as const).map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setFilter(st)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      filter === st ? 'bg-surface text-brand shadow-sm' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {st === 'all' ? '全部' : EXP_STATUS_META[st].label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <button
               onClick={() => setShowModal(true)}
               className="flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-brand-hover"
@@ -164,26 +232,138 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
         </div>
       </div>
 
-      {/* Experiment Cards */}
-      {filtered.length === 0 ? (
+      {toastMsg && (
+        <div className="rounded-xl border border-brand-border bg-brand-soft px-4 py-2 text-xs font-medium text-brand">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* VIEW 1: 4-Column Kanban Pipeline */}
+      {viewMode === 'kanban' ? (
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-4">
+          {(['planned', 'running', 'review', 'completed'] as const).map((colStatus) => {
+            const colItems = items.filter((e) => e.status === colStatus);
+            return (
+              <div
+                key={colStatus}
+                className="flex flex-col rounded-3xl border border-line bg-surface/80 p-3.5 shadow-card"
+              >
+                <div className="flex items-center justify-between border-b border-line/70 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2.5 w-2.5 rounded-full ${EXP_STATUS_META[colStatus].dot}`} />
+                    <span className="text-xs font-bold text-ink">
+                      {EXP_STATUS_META[colStatus].label}
+                    </span>
+                  </div>
+                  <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-semibold text-muted">
+                    {colItems.length}
+                  </span>
+                </div>
+
+                <div className="mt-3 flex-1 space-y-2.5">
+                  {colItems.length === 0 ? (
+                    <p className="py-8 text-center text-[11px] text-muted">暂无实验</p>
+                  ) : (
+                    colItems.map((exp) => {
+                      const doneCount = exp.steps.filter((s) => s.done).length;
+                      const dueBadge = getDueBadge(exp.dueDate, exp.status);
+                      return (
+                        <div
+                          key={exp.id}
+                          className="rounded-2xl border border-line bg-elevated p-3 space-y-2 transition hover:border-brand-border"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                PRIO_META[exp.priority].style
+                              }`}
+                            >
+                              {PRIO_META[exp.priority].label}
+                            </span>
+                            {dueBadge && (
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  dueBadge.urgent
+                                    ? 'bg-warm-soft text-warm'
+                                    : 'bg-subtle text-muted'
+                                }`}
+                              >
+                                {dueBadge.text}
+                              </span>
+                            )}
+                          </div>
+
+                          <h5 className="text-xs font-bold leading-snug text-ink">{exp.title}</h5>
+                          {exp.steps.length > 0 && (
+                            <p className="text-[11px] text-muted">
+                              步骤进度：{doneCount} / {exp.steps.length}
+                            </p>
+                          )}
+
+                          <div className="flex items-center justify-between border-t border-line/60 pt-2">
+                            <select
+                              value={exp.status}
+                              onChange={(e) =>
+                                onUpdate(exp.id, { status: e.target.value as ExperimentStatus })
+                              }
+                              className="rounded-lg border border-line bg-surface px-2 py-0.5 text-[11px] text-ink outline-none"
+                            >
+                              {Object.entries(EXP_STATUS_META).map(([k, v]) => (
+                                <option key={k} value={k}>
+                                  移至：{v.label}
+                                </option>
+                              ))}
+                            </select>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => handleCloneExperiment(exp)}
+                                className="rounded-lg p-1 text-muted hover:bg-subtle hover:text-brand"
+                                title="克隆为新批次"
+                              >
+                                <CopyPlus className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setViewMode('cards');
+                                  setFilter('all');
+                                  setExpandedIds((p) => ({ ...p, [exp.id]: true }));
+                                }}
+                                className="text-[11px] font-medium text-brand hover:underline"
+                              >
+                                详情
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-line bg-surface/60 py-14 text-center">
           <FlaskConical className="h-10 w-10 text-brand/50" />
           <p className="mt-3 text-sm font-medium text-ink">当前筛选下还没有实验计划</p>
           <p className="mt-1 text-xs text-muted">把大实验拆成清晰的步骤清单，每打一个勾都很有成就感</p>
         </div>
       ) : (
+        /* VIEW 2: Detailed Experiment Cards */
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {filtered.map((exp) => {
             const doneCount = exp.steps.filter((s) => s.done).length;
             const stepPct = exp.steps.length > 0 ? Math.round((doneCount / exp.steps.length) * 100) : 0;
             const isExpanded = expandedIds[exp.id] ?? true;
+            const dueBadge = getDueBadge(exp.dueDate, exp.status);
 
             return (
               <div
                 key={exp.id}
                 className="flex flex-col rounded-3xl border border-line bg-surface p-5 shadow-card transition hover:border-brand-border"
               >
-                {/* Top row */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <select
@@ -191,7 +371,7 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
                       onChange={(e) =>
                         onUpdate(exp.id, { status: e.target.value as ExperimentStatus })
                       }
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium outline-none cursor-pointer ${
+                      className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium outline-none ${
                         EXP_STATUS_META[exp.status].style
                       }`}
                     >
@@ -212,35 +392,66 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
                       <Calendar className="h-3 w-3" />
                       {exp.startDate || '—'} → {exp.dueDate || '—'}
                     </span>
+                    {dueBadge && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          dueBadge.urgent ? 'bg-warm-soft text-warm' : 'bg-subtle text-muted'
+                        }`}
+                      >
+                        {dueBadge.text}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1">
                     <button
+                      onClick={() => handleCloneExperiment(exp)}
+                      className="rounded-lg p-1.5 text-muted hover:bg-subtle hover:text-brand"
+                      title="克隆实验方案（快速建平行组/下一批梯度实验）"
+                    >
+                      <CopyPlus className="h-3.5 w-3.5" />
+                    </button>
+                    <button
                       onClick={() => onAskGeminiAboutExp(exp)}
                       className="rounded-lg p-1.5 text-brand hover:bg-brand-soft"
-                      title="让 Gemini 评估实验设计或排查现象"
+                      title="去 AI 评估实验设计或排查现象"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                     </button>
                     <button
-                      onClick={() =>
-                        setExpandedIds((p) => ({ ...p, [exp.id]: !isExpanded }))
-                      }
+                      onClick={() => setExpandedIds((p) => ({ ...p, [exp.id]: !isExpanded }))}
                       className="rounded-lg p-1.5 text-muted hover:bg-subtle"
                       title={isExpanded ? '收起细节' : '展开细节'}
                     >
                       {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </button>
-                    <button
-                      onClick={() => {
-                        if (window.confirm(`确定删除实验计划「${exp.title}」吗？`)) {
-                          onDelete(exp.id);
-                        }
-                      }}
-                      className="rounded-lg p-1.5 text-muted hover:bg-rose-50 hover:text-rose-500"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+
+                    {confirmDeleteId === exp.id ? (
+                      <div className="flex items-center gap-1 rounded-lg bg-rose-50 px-1.5 py-0.5">
+                        <button
+                          onClick={() => {
+                            onDelete(exp.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="rounded bg-rose-500 px-1.5 py-0.5 text-[10px] font-medium text-white"
+                        >
+                          删除
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="text-[10px] text-muted"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => setConfirmDeleteId(exp.id)}
+                        className="rounded-lg p-1.5 text-muted hover:bg-rose-50 hover:text-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -252,7 +463,6 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
                   </p>
                 )}
 
-                {/* Steps Progress */}
                 <div className="mt-3 flex items-center gap-2">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-subtle">
                     <div
@@ -267,7 +477,6 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
 
                 {isExpanded && (
                   <div className="mt-4 space-y-3 border-t border-line/70 pt-3">
-                    {/* Checklist */}
                     <div className="space-y-1.5">
                       <span className="flex items-center gap-1 text-xs font-semibold text-ink">
                         <CheckSquare className="h-3.5 w-3.5 text-brand" /> 实验步骤清单
@@ -284,11 +493,7 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
                               onChange={() => onToggleStep(exp.id, step.id)}
                               className="mt-0.5 accent-[var(--accent-primary)]"
                             />
-                            <span
-                              className={
-                                step.done ? 'line-through text-muted' : 'text-ink'
-                              }
-                            >
+                            <span className={step.done ? 'line-through text-muted' : 'text-ink'}>
                               {step.text}
                             </span>
                           </label>
@@ -329,7 +534,6 @@ export const ExperimentsTab: React.FC<ExperimentsTabProps> = ({
                       </div>
                     </div>
 
-                    {/* Parameters & Observations */}
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-muted">

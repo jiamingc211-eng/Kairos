@@ -2,6 +2,26 @@
 @tailwind components;
 @tailwind utilities;
 
+[data-theme='kairos-blue'] {
+  --bg-canvas: #f3f6fc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f9fbff;
+  --bg-subtle: #e7eef9;
+  --text-primary: #142238;
+  --text-secondary: #485d7a;
+  --text-muted: #788CA8;
+  --accent-primary: #1e5eff;
+  --accent-primary-hover: #1749cc;
+  --accent-primary-soft: #e6eeff;
+  --accent-primary-border: #bfd2ff;
+  --accent-warm: #e59326;
+  --accent-warm-soft: #fef3e2;
+  --border-subtle: #dbe4f2;
+  --shadow-color: rgba(23, 55, 118, 0.08);
+  --glow-color: rgba(30, 94, 255, 0.22);
+  --hero-gradient: linear-gradient(135deg, #e3edff 0%, #f4f8ff 52%, #fef5e6 100%);
+}
+
 :root,
 [data-theme='morning-grove'] {
   --bg-canvas: #f4f8f4;

@@ -557,9 +557,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {tab === 'data' && (
               <div className="space-y-4">
                 <div className="rounded-2xl border border-brand-border bg-brand-soft/40 p-4 text-xs leading-relaxed text-ink">
-                  <p className="font-semibold text-brand">数据与程序完全分离 · 支持自定义存放路径</p>
+                  <p className="font-semibold text-brand">默认存放在软件同级文件夹 (KairosData) · 自动更新受保护</p>
                   <p className="mt-1 text-muted">
-                    所有账号、课题、文献库、PDF 附件、头像与主页照片全部集中存放在下方目录中。你可以随时更改到 D 盘、同步盘或任意自定义文件夹，切换时会自动把现有数据完整迁移过去。
+                    你的账号、课题、文献库、PDF 附件、头像与主页照片默认保存在当前软件所在文件夹下的 <code className="rounded bg-surface px-1 py-0.5 font-mono">KairosData</code> 目录中（软件自动更新时该文件夹受保护不会被清除）。你也可以随时更改到其他磁盘或同步盘目录，切换时会自动完整迁移现有数据。
                   </p>
                 </div>
 

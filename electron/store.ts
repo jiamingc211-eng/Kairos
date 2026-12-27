@@ -61,8 +61,49 @@ function getPointerFilePath(): string {
   return path.join(app.getPath('userData'), 'storage-location.json');
 }
 
+function getAppBaseDirectory(): string {
+  // 1. Portable .exe: PORTABLE_EXECUTABLE_DIR is the exact folder where user downloaded/placed the .exe
+  if (process.env.PORTABLE_EXECUTABLE_DIR) {
+    return process.env.PORTABLE_EXECUTABLE_DIR;
+  }
+  // 2. Installed .exe: folder where Kairos.exe is installed
+  if (app.isPackaged) {
+    return path.dirname(app.getPath('exe'));
+  }
+  // 3. Development mode: workspace root
+  return process.cwd();
+}
+
+function isDirWritable(targetDir: string): boolean {
+  try {
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+    const probe = path.join(targetDir, `.write-test-${process.pid}`);
+    fs.writeFileSync(probe, 'ok', 'utf-8');
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let cachedDefaultDir: string | null = null;
+
 export function getDefaultDataDir(): string {
-  return path.join(app.getPath('userData'), 'data');
+  if (cachedDefaultDir) return cachedDefaultDir;
+  const alongsideAppDir = path.join(getAppBaseDirectory(), 'KairosData');
+  if (isDirWritable(alongsideAppDir)) {
+    cachedDefaultDir = alongsideAppDir;
+    return alongsideAppDir;
+  }
+  // Fallback only if user installed into an admin-locked folder like C:\Program Files
+  const fallback = path.join(app.getPath('userData'), 'KairosData');
+  if (!fs.existsSync(fallback)) {
+    fs.mkdirSync(fallback, { recursive: true });
+  }
+  cachedDefaultDir = fallback;
+  return fallback;
 }
 
 export function getStorageLocationInfo(): {
@@ -95,17 +136,30 @@ export function getDataDir(): string {
   const { currentDir, isCustom } = getStorageLocationInfo();
   if (!fs.existsSync(currentDir)) {
     fs.mkdirSync(currentDir, { recursive: true });
-    // Smoothly migrate legacy data if user previously used LuminaLab build
-    if (!isCustom) {
-      try {
-        const appDataRoot = app.getPath('appData');
-        const legacyDir = path.join(appDataRoot, 'luminalab-research-workbench', 'data');
-        if (fs.existsSync(legacyDir)) {
-          fs.cpSync(legacyDir, currentDir, { recursive: true, force: false });
+  }
+
+  // Smoothly migrate previous %APPDATA% user data into the new app-folder KairosData if KairosData has no accounts yet
+  if (!isCustom && !fs.existsSync(path.join(currentDir, 'accounts.json'))) {
+    try {
+      const appDataRoot = app.getPath('appData');
+      const candidates = [
+        path.join(app.getPath('userData'), 'data'),
+        path.join(appDataRoot, 'kairos-research-workbench', 'data'),
+        path.join(appDataRoot, 'luminalab-research-workbench', 'data'),
+      ];
+      for (const oldDir of candidates) {
+        if (
+          fs.existsSync(oldDir) &&
+          path.resolve(oldDir) !== path.resolve(currentDir) &&
+          (fs.existsSync(path.join(oldDir, 'accounts.json')) ||
+            fs.existsSync(path.join(oldDir, 'luminalab-store.json')))
+        ) {
+          fs.cpSync(oldDir, currentDir, { recursive: true, force: false });
+          break;
         }
-      } catch {
-        // ignore migration errors
       }
+    } catch {
+      // ignore migration errors
     }
   }
   return currentDir;
@@ -286,11 +340,19 @@ export function createDefaultData(): AppData {
         projectId: sampleProjectId,
         title: '组会灵感与下一步思考',
         content:
-          '### 本周核心推进点\n- 先把「每日文献推送」里的关键词改成你当前课题的英文核心词，点一次立即更新，就能持续追踪最新论文。\n- 遇到看不懂的公式或实验异常，直接点击右上角 **Gemini 科研助手**，勾选「携带当前课题上下文」提问。\n- 所有数据默认保存在你的电脑本地，后期软件升级时数据自动平滑继承。',
+          '### 本周核心推进点\n- 先把「每日文献推送」里的关键词改成你当前课题的英文核心词，点一次立即更新，就能持续追踪最新论文。\n- 遇到难懂的方法或实验设计，点击右上角 **AI 助手** 一键复制课题背景跳转到 DeepSeek / 豆包 / Gemini / ChatGPT。\n- 所有数据默认保存在软件同级目录的 `KairosData` 文件夹中，升级自动保留。',
         pinned: true,
         createdAt: now,
         updatedAt: now,
       },
+    ],
+    quickTodos: [
+      { id: 'todo-demo-1', text: '整理本周精读的核心文献三段式概要', done: false, createdAt: now },
+      { id: 'todo-demo-2', text: '核对下一批实验样品表征预约时间', done: false, createdAt: now },
+    ],
+    milestones: [
+      { id: 'ms-demo-1', title: '阶段组会汇报 PPT', targetDate: todayStr(7) },
+      { id: 'ms-demo-2', title: '论文初稿数据收口', targetDate: todayStr(30) },
     ],
     chatsByScope: {},
     focusHistory: [],
@@ -388,6 +450,8 @@ export function migrateData(raw: Partial<AppData> | null | undefined): AppData {
       : [],
     experiments: Array.isArray(raw.experiments) ? raw.experiments : [],
     notes: Array.isArray(raw.notes) ? raw.notes : [],
+    quickTodos: Array.isArray(raw.quickTodos) ? raw.quickTodos : [],
+    milestones: Array.isArray(raw.milestones) ? raw.milestones : [],
     chatsByScope: raw.chatsByScope && typeof raw.chatsByScope === 'object' ? raw.chatsByScope : {},
     focusHistory: Array.isArray(raw.focusHistory) ? raw.focusHistory : [],
     customQuotes: Array.isArray(raw.customQuotes) ? raw.customQuotes : [],

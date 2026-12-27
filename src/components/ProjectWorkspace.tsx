@@ -26,6 +26,8 @@ type WorkspaceTab = 'literature' | 'experiments' | 'feed' | 'notes';
 
 interface ProjectWorkspaceProps {
   project: ProjectItem;
+  requestedTab?: WorkspaceTab | null;
+  onClearRequestedTab?: () => void;
   literature: LiteratureItem[];
   experiments: ExperimentItem[];
   notes: ResearchNote[];
@@ -46,6 +48,8 @@ interface ProjectWorkspaceProps {
 
 export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   project,
+  requestedTab,
+  onClearRequestedTab,
   literature,
   experiments,
   notes,
@@ -65,6 +69,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('literature');
   const autoFetchedRef = useRef<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+      onClearRequestedTab?.();
+    }
+  }, [requestedTab, onClearRequestedTab]);
 
   // Auto-refresh daily feed once per day per project if enabled
   useEffect(() => {

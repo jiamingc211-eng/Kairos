@@ -1,4 +1,9 @@
-export type ThemeId = 'morning-grove' | 'sunrise-peach' | 'sea-salt' | 'deep-forest';
+export type ThemeId =
+  | 'kairos-blue'
+  | 'morning-grove'
+  | 'sunrise-peach'
+  | 'sea-salt'
+  | 'deep-forest';
 
 export type PaperStatus = 'unread' | 'reading' | 'read' | 'key';
 
@@ -170,6 +175,19 @@ export interface AiWebLink {
   custom?: boolean;
 }
 
+export interface QuickTodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+  createdAt: string;
+}
+
+export interface CountdownMilestone {
+  id: string;
+  title: string;
+  targetDate: string;
+}
+
 export interface AppSettings {
   theme: ThemeId;
   researcherName: string;
@@ -177,6 +195,7 @@ export interface AppSettings {
   gemini: GeminiConfig;
   update: UpdateConfig;
   pomodoroMinutes: number;
+  customFocusPresets?: number[];
   dashboardWallpaper?: WallpaperConfig;
   aiLinks?: AiWebLink[];
   defaultAiLinkId?: string;
@@ -188,6 +207,8 @@ export interface AppData {
   literature: LiteratureItem[];
   experiments: ExperimentItem[];
   notes: ResearchNote[];
+  quickTodos?: QuickTodoItem[];
+  milestones?: CountdownMilestone[];
   chatsByScope: Record<string, ChatMessage[]>;
   focusHistory: FocusRecord[];
   customQuotes: QuoteItem[];
@@ -269,6 +290,9 @@ export interface LuminaAPI {
   changeDataDir: () => Promise<{ canceled: boolean; dataDir?: string; isCustomDataDir?: boolean }>;
   resetDataDir: () => Promise<{ dataDir: string; isCustomDataDir: boolean }>;
   pickAndCopyPdf: (copyToLibrary: boolean) => Promise<{ canceled: boolean; filePath?: string }>;
+  getDroppedFilePath: (file: File) => string;
+  importPdfByPath: (sourcePath: string, copyToLibrary: boolean) => Promise<{ ok: boolean; filePath?: string }>;
+  saveTextExport: (params: { defaultName: string; content: string; ext: 'csv' | 'md' | 'bib' }) => Promise<{ canceled: boolean; filePath?: string }>;
   pickWallpaper: () => Promise<{ canceled: boolean; filePath?: string; dataUrl?: string }>;
   readWallpaper: (filePath: string) => Promise<{ ok: boolean; dataUrl?: string }>;
   openLocalFile: (filePath: string) => Promise<{ ok: boolean; error?: string }>;

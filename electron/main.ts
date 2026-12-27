@@ -213,6 +213,40 @@ function registerIpcHandlers(): void {
     return { canceled: false, filePath: finalPath };
   });
 
+  ipcMain.handle(
+    'file:import-pdf-path',
+    async (_event, sourcePath: string, copyToLibrary: boolean) => {
+      if (!sourcePath || !fs.existsSync(sourcePath)) {
+        return { ok: false };
+      }
+      const finalPath = copyToLibrary ? copyAttachmentToLibrary(sourcePath) : sourcePath;
+      return { ok: true, filePath: finalPath };
+    }
+  );
+
+  ipcMain.handle(
+    'file:save-text-export',
+    async (
+      _event,
+      params: { defaultName: string; content: string; ext: 'csv' | 'md' | 'bib' }
+    ) => {
+      const filterMap = {
+        csv: { name: 'Excel CSV 表格', extensions: ['csv'] },
+        md: { name: 'Markdown 文档', extensions: ['md'] },
+        bib: { name: 'BibTeX 参考文献', extensions: ['bib'] },
+      };
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: '导出科研文件',
+        defaultPath: params.defaultName,
+        filters: [filterMap[params.ext] || filterMap.md],
+      });
+      if (canceled || !filePath) return { canceled: true };
+      const prefix = params.ext === 'csv' ? '\uFEFF' : '';
+      fs.writeFileSync(filePath, prefix + params.content, 'utf-8');
+      return { canceled: false, filePath };
+    }
+  );
+
   ipcMain.handle('file:pick-wallpaper', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: '选择主页背景照片',

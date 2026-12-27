@@ -1,4 +1,9 @@
-export type ThemeId = 'morning-grove' | 'sunrise-peach' | 'sea-salt' | 'deep-forest';
+export type ThemeId =
+  | 'kairos-blue'
+  | 'morning-grove'
+  | 'sunrise-peach'
+  | 'sea-salt'
+  | 'deep-forest';
 
 export type PaperStatus = 'unread' | 'reading' | 'read' | 'key';
 
@@ -170,6 +175,19 @@ export interface AiWebLink {
   custom?: boolean;
 }
 
+export interface QuickTodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+  createdAt: string;
+}
+
+export interface CountdownMilestone {
+  id: string;
+  title: string;
+  targetDate: string; // YYYY-MM-DD
+}
+
 export interface AppSettings {
   theme: ThemeId;
   researcherName: string;
@@ -177,6 +195,7 @@ export interface AppSettings {
   gemini: GeminiConfig;
   update: UpdateConfig;
   pomodoroMinutes: number;
+  customFocusPresets?: number[];
   dashboardWallpaper?: WallpaperConfig;
   aiLinks?: AiWebLink[];
   defaultAiLinkId?: string;
@@ -188,6 +207,8 @@ export interface AppData {
   literature: LiteratureItem[];
   experiments: ExperimentItem[];
   notes: ResearchNote[];
+  quickTodos?: QuickTodoItem[];
+  milestones?: CountdownMilestone[];
   chatsByScope: Record<string, ChatMessage[]>; // 'global' or projectId
   focusHistory: FocusRecord[];
   customQuotes: QuoteItem[];

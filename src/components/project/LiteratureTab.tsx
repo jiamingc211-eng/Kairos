@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   FolderOpen,
@@ -14,11 +15,13 @@ import {
   Pause,
   Play,
   Plus,
+  Quote,
   Search,
   Sparkles,
   Star,
   Tag,
   Trash2,
+  UploadCloud,
   Wand2,
 } from 'lucide-react';
 import type { LiteratureItem, PaperStatus } from '../../types/models';
@@ -60,6 +63,35 @@ export function formatPaperStandardName(paper: {
   return `${y}-${j}-${t}`;
 }
 
+export function formatGbt7714Citation(paper: LiteratureItem): string {
+  const authors = (paper.authors || 'Unknown').trim();
+  const title = (paper.title || '').trim().replace(/\.$/, '');
+  const journal = (paper.journal || '').trim();
+  const year = (paper.year || '').trim();
+  const doiPart = paper.doi ? ` DOI:${paper.doi}.` : '';
+  return `${authors}. ${title}[J]. ${journal}${year ? `, ${year}` : ''}.${doiPart}`;
+}
+
+export function formatBibtexCitation(paper: LiteratureItem): string {
+  const firstAuthor =
+    (paper.authors || 'author')
+      .split(/[,，\s]+/)[0]
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toLowerCase() || 'paper';
+  const key = `${firstAuthor}${paper.year || '2026'}`;
+  return [
+    `@article{${key},`,
+    `  title = {${paper.title}},`,
+    `  author = {${paper.authors}},`,
+    `  journal = {${paper.journal}},`,
+    paper.year ? `  year = {${paper.year}},` : '',
+    paper.doi ? `  doi = {${paper.doi}},` : '',
+    `}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function formatDuration(totalSeconds: number, live = false): string {
   const secs = Math.max(0, Math.floor(totalSeconds || 0));
   const h = Math.floor(secs / 3600);
@@ -96,6 +128,8 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
   const [rowSummaryOpen, setRowSummaryOpen] = useState<Record<string, boolean>>({});
   const [expandedNoteId, setExpandedNoteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isDraggingPdf, setIsDraggingPdf] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
 
   // Live reading timer state (one active paper at a time)
@@ -317,8 +351,125 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
 
   const previewStandardName = formatPaperStandardName({ year, journal, title });
 
+  const handleExportCsv = async () => {
+    if (items.length === 0) {
+      showToast('当前课题暂无文献可导出');
+      return;
+    }
+    const esc = (v?: string | number) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      '规范命名(年份-期刊-文献名)',
+      '年份',
+      '期刊名',
+      '文献名',
+      '作者',
+      '重要程度(星)',
+      '阅读状态',
+      '阅读时长(分钟)',
+      '研究问题/做了什么',
+      '核心方法',
+      '主要结论与启发',
+      '一句话概要',
+      '精读笔记',
+      'DOI',
+    ];
+    const rows = items.map((p) =>
+      [
+        formatPaperStandardName(p),
+        p.year,
+        p.journal,
+        p.title,
+        p.authors,
+        p.rating,
+        STATUS_META[p.status]?.label || p.status,
+        Math.round((p.readingSeconds || 0) / 60),
+        p.summaryProblem || '',
+        p.summaryMethod || '',
+        p.summaryConclusion || '',
+        p.summary || '',
+        p.notes || '',
+        p.doi || '',
+      ]
+        .map(esc)
+        .join(',')
+    );
+    const csv = [headers.map(esc).join(','), ...rows].join('\r\n');
+    const res = await bridge.saveTextExport({
+      defaultName: `文献综述总表-${new Date().toISOString().slice(0, 10)}.csv`,
+      content: csv,
+      ext: 'csv',
+    });
+    if (!res.canceled && res.filePath) {
+      showToast(`文献总表已导出至：${res.filePath}`);
+    }
+  };
+
+  const handleDropPdfFiles = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDraggingPdf(false);
+    const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+      /\.(pdf|caj|docx|md)$/i.test(f.name)
+    );
+    if (files.length === 0) return;
+
+    let importedCount = 0;
+    for (const file of files) {
+      const diskPath = bridge.getDroppedFilePath(file);
+      let savedPath: string | undefined;
+      if (diskPath) {
+        const imp = await bridge.importPdfByPath(diskPath, true);
+        if (imp.ok) savedPath = imp.filePath;
+      }
+      const rawBase = file.name.replace(/\.[^.]+$/, '').trim();
+      // Smart parse if file is already named "2025-Nature-Paper Title"
+      const parts = rawBase.split('-').map((s) => s.trim());
+      let parsedYear = String(new Date().getFullYear());
+      let parsedJournal = '本地导入PDF';
+      let parsedTitle = rawBase;
+      if (parts.length >= 3 && /^(19|20)\d{2}$/.test(parts[0])) {
+        parsedYear = parts[0];
+        parsedJournal = parts[1] || '未注明期刊';
+        parsedTitle = parts.slice(2).join('-');
+      }
+      onAdd({
+        projectId,
+        title: parsedTitle,
+        authors: '待补充作者（可在笔记区点 DOI 自动补全）',
+        journal: parsedJournal,
+        year: parsedYear,
+        pdfPath: savedPath,
+        tags: ['PDF拖入'],
+        status: 'unread',
+        rating: 4,
+        readingSeconds: 0,
+        notes: '',
+      });
+      importedCount++;
+    }
+    if (importedCount > 0) {
+      showToast(`已成功拖入导入 ${importedCount} 篇本地文献！`);
+    }
+  };
+
   return (
-    <div className="space-y-4">
+    <div
+      className="relative space-y-4"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDraggingPdf) setIsDraggingPdf(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingPdf(false);
+      }}
+      onDrop={handleDropPdfFiles}
+    >
+      {isDraggingPdf && (
+        <div className="pointer-events-none fixed inset-6 z-50 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-brand bg-brand-soft/90 backdrop-blur-sm animate-fade-in">
+          <UploadCloud className="h-12 w-12 text-brand" />
+          <p className="mt-2 text-base font-bold text-brand">松开鼠标，直接将 PDF 导入当前课题文献库</p>
+          <p className="mt-1 text-xs text-muted">若文件名为「年份-期刊-文献名.pdf」将自动智能拆分识别</p>
+        </div>
+      )}
       {/* Top Toolbar */}
       <div className="rounded-2xl border border-line bg-surface p-4 shadow-card space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -353,6 +504,14 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
               <Clock className="h-3.5 w-3.5 text-brand" />
               累计阅读：{formatDuration(totalReadingSecondsAll)}
             </span>
+            <button
+              onClick={handleExportCsv}
+              className="flex items-center gap-1 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-ink transition hover:border-brand-border hover:text-brand"
+              title="将当前课题文献清单、概要、星级与阅读时长导出为 Excel 可打开的 CSV 表格"
+            >
+              <Download className="h-3.5 w-3.5 text-brand" />
+              导出表格
+            </button>
             <button
               onClick={() => {
                 resetForm();
@@ -645,9 +804,21 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                       </button>
 
                       <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(formatGbt7714Citation(paper));
+                          showToast('已复制 GB/T 7714 标准参考文献引用格式！');
+                        }}
+                        className="flex items-center gap-1 rounded-xl border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-muted hover:border-brand-border hover:text-brand"
+                        title="一键复制 GB/T 7714 参考文献格式"
+                      >
+                        <Quote className="h-3.5 w-3.5" />
+                        引用
+                      </button>
+
+                      <button
                         onClick={() => onAskAiAboutPaper(paper)}
                         className="flex items-center gap-1 rounded-xl bg-brand-soft px-2.5 py-1.5 text-xs font-medium text-brand transition hover:bg-brand hover:text-white"
-                        title="复制文献提示词并跳转到 AI 网页解读"
+                        title="复制文献提示词并跳转到 AI 解读"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
                         AI 精读
@@ -666,18 +837,34 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                         )}
                       </button>
 
-                      <button
-                        onClick={() => {
-                          if (window.confirm(`确定从文献库中删除「${stdName}」吗？`)) {
-                            if (readingPaperId === paper.id) stopReadingTimer(false);
-                            onDelete(paper.id);
-                          }
-                        }}
-                        className="rounded-xl p-1.5 text-muted hover:bg-rose-50 hover:text-rose-500"
-                        title="删除文献"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {confirmDeleteId === paper.id ? (
+                        <div className="flex items-center gap-1 rounded-xl bg-rose-50 px-2 py-1">
+                          <button
+                            onClick={() => {
+                              if (readingPaperId === paper.id) stopReadingTimer(false);
+                              onDelete(paper.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="rounded-lg bg-rose-500 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-600"
+                          >
+                            确认
+                          </button>
+                          <button
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-1 text-[11px] text-muted hover:text-ink"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmDeleteId(paper.id)}
+                          className="rounded-xl p-1.5 text-muted hover:bg-rose-50 hover:text-rose-500"
+                          title="删除文献"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -879,6 +1066,17 @@ export const LiteratureTab: React.FC<LiteratureTabProps> = ({
                               打开原文
                             </button>
                           )}
+
+                          <button
+                            onClick={() => {
+                              navigator.clipboard?.writeText(formatBibtexCitation(paper));
+                              showToast('已复制 BibTeX 引用代码！');
+                            }}
+                            className="flex items-center gap-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-medium text-muted hover:border-brand-border hover:text-brand"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            复制 BibTeX
+                          </button>
                         </div>
 
                         {/* Tags editor */}
