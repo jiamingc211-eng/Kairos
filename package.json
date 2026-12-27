@@ -45,7 +45,8 @@
       {
         "provider": "github",
         "owner": "jiamingc211-eng",
-        "repo": "Kairos"
+        "repo": "Kairos",
+        "releaseType": "release"
       }
     ],
     "directories": {
