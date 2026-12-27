@@ -1,7 +1,7 @@
 {
   "name": "kairos-research-workbench",
   "productName": "Kairos",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Kairos 科研工作平台：多课题空间、文献管理、实验计划、每日文献推送与 AI 科研助手",
   "author": "Kairos",
   "main": "dist-electron/main.js",

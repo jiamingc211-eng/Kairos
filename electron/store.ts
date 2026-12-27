@@ -92,6 +92,52 @@ export function getDefaultDataDir(): string {
   return fallback;
 }
 
+function isSameOrInside(child: string, parent: string): boolean {
+  const c = path.resolve(child).toLowerCase();
+  const p = path.resolve(parent).toLowerCase();
+  return c === p || c.startsWith(p + path.sep);
+}
+
+/**
+ * Safety guard: user data must NEVER live directly inside the program install folder,
+ * because uninstall / upgrade routines of the installer clean that folder.
+ * If a chosen/custom directory is the install folder, redirect to its "KairosData" subfolder
+ * and migrate any loose data files that older versions placed there.
+ */
+function resolveSafeDataDir(requested: string): string {
+  const resolved = path.resolve(requested);
+  const base = path.resolve(getAppBaseDirectory());
+  if (!app.isPackaged || !isSameOrInside(resolved, base)) {
+    return resolved;
+  }
+  if (resolved.toLowerCase().startsWith(path.join(base, 'KairosData').toLowerCase())) {
+    return resolved;
+  }
+  const safe = path.join(base, 'KairosData');
+  if (!fs.existsSync(safe)) fs.mkdirSync(safe, { recursive: true });
+  try {
+    const looseNames = fs.readdirSync(resolved).filter(
+      (n) =>
+        n === 'accounts.json' ||
+        n === 'attachments' ||
+        n === 'wallpapers' ||
+        n === 'avatars' ||
+        /^store-.*\.json$/.test(n) ||
+        /^backup-.*\.json$/.test(n) ||
+        n === 'luminalab-store.json'
+    );
+    for (const n of looseNames) {
+      const dest = path.join(safe, n);
+      if (!fs.existsSync(dest)) {
+        fs.cpSync(path.join(resolved, n), dest, { recursive: true });
+      }
+    }
+  } catch {
+    // ignore migration issues
+  }
+  return safe;
+}
+
 export function getStorageLocationInfo(): {
   currentDir: string;
   defaultDir: string;
@@ -105,10 +151,11 @@ export function getStorageLocationInfo(): {
         customDataDir?: string;
       };
       if (parsed.customDataDir && typeof parsed.customDataDir === 'string') {
+        const safeDir = resolveSafeDataDir(parsed.customDataDir);
         return {
-          currentDir: parsed.customDataDir,
+          currentDir: safeDir,
           defaultDir,
-          isCustom: path.resolve(parsed.customDataDir) !== path.resolve(defaultDir),
+          isCustom: path.resolve(safeDir) !== path.resolve(defaultDir),
         };
       }
     } catch {
@@ -156,7 +203,18 @@ export function changeDataDir(targetDir: string): {
   defaultDir: string;
   isCustom: boolean;
 } {
-  const resolvedTarget = path.resolve(targetDir);
+  const defaultDir = path.resolve(getDefaultDataDir());
+  let pickedTarget = path.resolve(targetDir);
+  // Always keep data in a dedicated "KairosData" subfolder so it never mixes with program files,
+  // unless the picked folder is already a Kairos data folder / the default folder.
+  const alreadyDataFolder =
+    pickedTarget === defaultDir ||
+    path.basename(pickedTarget).toLowerCase() === 'kairosdata' ||
+    fs.existsSync(path.join(pickedTarget, 'accounts.json'));
+  if (!alreadyDataFolder) {
+    pickedTarget = path.join(pickedTarget, 'KairosData');
+  }
+  const resolvedTarget = resolveSafeDataDir(pickedTarget);
   const currentDir = path.resolve(getDataDir());
   if (resolvedTarget === currentDir) {
     return getStorageLocationInfo();
@@ -168,7 +226,6 @@ export function changeDataDir(targetDir: string): {
   if (fs.existsSync(currentDir)) {
     fs.cpSync(currentDir, resolvedTarget, { recursive: true, force: true });
   }
-  const defaultDir = path.resolve(getDefaultDataDir());
   const pointerPath = getPointerFilePath();
   if (resolvedTarget === defaultDir) {
     if (fs.existsSync(pointerPath)) {
